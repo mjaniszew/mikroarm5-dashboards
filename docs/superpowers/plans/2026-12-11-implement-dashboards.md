@@ -73,10 +73,10 @@ docs/proof/                              # screenshots + logged API responses
 
 **Files:** Create `go.mod`, `cmd/mikroarm5-dashboards/main.go` (prints version, exits), `docs/PROGRESS.md`, `.dockerignore`. Modify `.gitignore` (add `dist/`, `data/`).
 
-- [ ] `go mod init github.com/mjaniszew/mikroarm5-dashboards`, with `go 1.27` in go.mod
-- [ ] Add a minimal `main.go`. Check that `go build ./...` and `GOOS=linux GOARCH=arm GOARM=5 CGO_ENABLED=0 go build ./...` both succeed.
-- [ ] Create `docs/PROGRESS.md` with the Current/Log sections
-- [ ] 💾 Commit `chore: scaffold go module and progress tracking`
+- [x] `go mod init github.com/mjaniszew/mikroarm5-dashboards`, with `go 1.27` in go.mod
+- [x] Add a minimal `main.go`. Check that `go build ./...` and `GOOS=linux GOARCH=arm GOARM=5 CGO_ENABLED=0 go build ./...` both succeed.
+- [x] Create `docs/PROGRESS.md` with the Current/Log sections
+- [x] 💾 Commit `chore: scaffold go module and progress tracking`
 
 ### Task 2: Config (TDD)
 
@@ -91,9 +91,9 @@ Tests first (table-driven, using `t.Setenv`):
 
 API: `func Load() (Config, error)`, plus `func (c Config) BaseURL() string`. Passwords are never logged: `Config.String()` redacts them, and a test covers this.
 
-- [ ] Write the tests, then run `go test ./internal/config/` and confirm FAIL (undefined: Load)
-- [ ] Implement, then run the tests and confirm PASS
-- [ ] 💾 Commit `feat(config): env-based configuration`
+- [x] Write the tests, then run `go test ./internal/config/` and confirm FAIL (undefined: Load)
+- [x] Implement, then run the tests and confirm PASS
+- [x] 💾 Commit `feat(config): env-based configuration`
 
 ### Task 3: RouterOS REST client (TDD)
 
