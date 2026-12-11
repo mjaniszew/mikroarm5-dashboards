@@ -167,7 +167,7 @@ Tests (fake client + fake clock):
 
 Tests: correct credentials on POST `/login` return 303 to `/` and set the `session` cookie (HttpOnly, SameSite=Strict, Path=/); wrong credentials return 401, re-render the form with an error and set no cookie; the middleware sends a page request without a cookie to 303 `/login` and an `/api/*` request to 401 JSON; POST `/logout` invalidates the session; sessions expire after 24h (fake clock); tokens are 32 random bytes, base64url.
 
-- [ ] Write the tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(auth): session login with env credentials`
+- [x] Write the tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(auth): session login with env credentials`
 
 ## Chunk 3: Web
 
@@ -186,8 +186,8 @@ Tests (httptest with a fake collector state): every authenticated route returns 
 
 Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
-- [ ] API tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): JSON API`
-- [ ] Page/auth-routing tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): pages and navigation`
+- [x] API tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): JSON API`
+- [x] Page/auth-routing tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): pages and navigation`
 - [ ] Wire `main.go` and run locally against `go run ./cmd/fakerouteros`. Manual curl check. 💾 Commit `feat: wire main`
 
 ### Task 8: UI styling to match dashboard.png
