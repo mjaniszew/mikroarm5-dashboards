@@ -1,0 +1,94 @@
+// Package config loads application configuration from environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Config holds all runtime settings.
+type Config struct {
+	DashboardUser     string
+	DashboardPassword string
+	RouterUser        string
+	RouterPassword    string
+	RouterAddress     string
+	RouterScheme      string
+	RouterInsecureTLS bool
+	ListenAddr        string
+	DataDir           string
+	PollInterval      time.Duration
+	PersistInterval   time.Duration
+}
+
+func getenv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// Load reads configuration from the environment, collecting all errors.
+func Load() (Config, error) {
+	var errs []error
+	req := func(key string) string {
+		v := os.Getenv(key)
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is required", key))
+		}
+		return v
+	}
+	dur := func(key, def string) time.Duration {
+		d, err := time.ParseDuration(getenv(key, def))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: invalid duration: %v", key, err))
+			return 0
+		}
+		if d <= 0 {
+			errs = append(errs, fmt.Errorf("%s: must be greater than 0", key))
+		}
+		return d
+	}
+
+	c := Config{
+		DashboardUser:     req("DASHBOARD_USER"),
+		DashboardPassword: req("DASHBOARD_PASSWORD"),
+		RouterUser:        req("ROUTER_USER"),
+		RouterPassword:    req("ROUTER_PASSWORD"),
+		RouterAddress:     getenv("ROUTER_ADDRESS", "12.0.10.1"),
+		RouterScheme:      getenv("ROUTER_SCHEME", "http"),
+		ListenAddr:        getenv("LISTEN_ADDR", ":8080"),
+		DataDir:           getenv("DATA_DIR", "/data"),
+	}
+	if c.RouterScheme != "http" && c.RouterScheme != "https" {
+		errs = append(errs, fmt.Errorf("ROUTER_SCHEME: must be http or https, got %q", c.RouterScheme))
+	}
+	b, err := strconv.ParseBool(getenv("ROUTER_INSECURE_TLS", "false"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("ROUTER_INSECURE_TLS: invalid bool: %v", err))
+	}
+	c.RouterInsecureTLS = b
+	c.PollInterval = dur("POLL_INTERVAL", "5s")
+	c.PersistInterval = dur("PERSIST_INTERVAL", "10m")
+
+	if len(errs) > 0 {
+		return Config{}, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+// BaseURL returns the RouterOS REST base URL.
+func (c Config) BaseURL() string {
+	return fmt.Sprintf("%s://%s/rest", c.RouterScheme, c.RouterAddress)
+}
+
+// String renders the config with passwords redacted.
+func (c Config) String() string {
+	c.DashboardPassword = "***"
+	c.RouterPassword = "***"
+	type plain Config
+	return fmt.Sprintf("%+v", plain(c))
+}

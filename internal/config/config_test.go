@@ -1,0 +1,128 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+var required = map[string]string{
+	"DASHBOARD_USER":     "du",
+	"DASHBOARD_PASSWORD": "dashsecret-xyz",
+	"ROUTER_USER":        "ru",
+	"ROUTER_PASSWORD":    "routersecret-abc",
+}
+
+var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL"}
+
+func setEnv(t *testing.T, extra map[string]string, skip string) {
+	t.Helper()
+	for k := range required {
+		t.Setenv(k, "")
+	}
+	for _, k := range optional {
+		t.Setenv(k, "")
+	}
+	for k, v := range required {
+		if k != skip {
+			t.Setenv(k, v)
+		}
+	}
+	for k, v := range extra {
+		t.Setenv(k, v)
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	setEnv(t, nil, "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RouterAddress != "12.0.10.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
+		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
+		c.PollInterval != 5*time.Second || c.PersistInterval != 10*time.Minute {
+		t.Fatalf("bad defaults: %+v", c)
+	}
+	if c.DashboardUser != "du" || c.RouterUser != "ru" {
+		t.Fatalf("required not loaded: %+v", c)
+	}
+}
+
+func TestMissingRequired(t *testing.T) {
+	for k := range required {
+		t.Run(k, func(t *testing.T) {
+			setEnv(t, nil, k)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), k) {
+				t.Fatalf("want error naming %s, got %v", k, err)
+			}
+		})
+	}
+}
+
+func TestInvalidAndValid(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{"poll bad", map[string]string{"POLL_INTERVAL": "abc"}, "POLL_INTERVAL"},
+		{"poll ok", map[string]string{"POLL_INTERVAL": "2s"}, ""},
+		{"persist zero", map[string]string{"PERSIST_INTERVAL": "0s"}, "PERSIST_INTERVAL"},
+		{"scheme ftp", map[string]string{"ROUTER_SCHEME": "ftp"}, "ROUTER_SCHEME"},
+		{"scheme https", map[string]string{"ROUTER_SCHEME": "https"}, ""},
+		{"insecure maybe", map[string]string{"ROUTER_INSECURE_TLS": "maybe"}, "ROUTER_INSECURE_TLS"},
+		{"insecure true", map[string]string{"ROUTER_INSECURE_TLS": "true"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setEnv(t, tt.env, "")
+			_, err := Load()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("want error naming %s, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestMultipleErrorsCollected(t *testing.T) {
+	setEnv(t, map[string]string{"POLL_INTERVAL": "abc", "ROUTER_SCHEME": "ftp"}, "ROUTER_USER")
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, k := range []string{"ROUTER_USER", "POLL_INTERVAL", "ROUTER_SCHEME"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("error %q missing %s", err, k)
+		}
+	}
+}
+
+func TestBaseURL(t *testing.T) {
+	setEnv(t, nil, "")
+	c, _ := Load()
+	if got := c.BaseURL(); got != "http://12.0.10.1/rest" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestStringRedactsPasswords(t *testing.T) {
+	setEnv(t, nil, "")
+	c, _ := Load()
+	s := c.String()
+	for _, secret := range []string{"dashsecret-xyz", "routersecret-abc"} {
+		if strings.Contains(s, secret) {
+			t.Fatalf("String leaks %s: %s", secret, s)
+		}
+	}
+	if !strings.Contains(s, "***") {
+		t.Fatalf("expected ***: %s", s)
+	}
+}
