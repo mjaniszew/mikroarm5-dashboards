@@ -1,20 +1,101 @@
 package web
 
-import "net/http"
+import (
+	"embed"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"strings"
+)
 
-type pages struct{}
+//go:embed templates/*.html
+var tplFS embed.FS
 
-func loadPages() *pages { return &pages{} }
+//go:embed static
+var staticFS embed.FS
+
+type pages struct {
+	byName map[string]*template.Template
+	login  *template.Template
+}
+
+func loadPages() *pages {
+	p := &pages{byName: map[string]*template.Template{}}
+	for _, n := range []string{"home", "network", "settings"} {
+		p.byName[n] = template.Must(template.ParseFS(tplFS, "templates/layout.html", "templates/"+n+".html"))
+	}
+	p.login = template.Must(template.ParseFS(tplFS, "templates/login.html"))
+	return p
+}
+
+type pageData struct {
+	Title    string
+	Active   string
+	Identity string
+	HasWAN   bool
+	WAN      string
+	Error    string
+}
+
+func (s *server) render(w http.ResponseWriter, status int, t *template.Template, name string, d any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := t.ExecuteTemplate(w, name, d); err != nil {
+		s.log.Error("render failed", "template", name, "err", err)
+	}
+}
+
+func (s *server) page(name, title string, fill func(*pageData)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sn := s.st.Snapshot()
+		d := &pageData{Title: title, Active: name, Identity: sn.Identity, HasWAN: sn.WAN != nil}
+		if fill != nil {
+			fill(d)
+		}
+		s.render(w, 200, s.pages.byName[name], "layout", d)
+	})
+}
 
 func (s *server) routePublic(mux *http.ServeMux) {
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if s.auth.Valid(r) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		s.render(w, 200, s.pages.login, "login", &pageData{})
+	})
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		if !s.auth.Check(r.FormValue("username"), r.FormValue("password")) {
-			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+			s.render(w, http.StatusUnauthorized, s.pages.login, "login", &pageData{Error: "Invalid username or password."})
 			return
 		}
 		s.auth.Create(w)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
+		s.auth.Destroy(w, r)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	})
+	sub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		panic(err)
+	}
+	fileServer := http.StripPrefix("/static/", http.FileServer(http.FS(sub)))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	}))
 }
 
-func (s *server) routePages(mux *http.ServeMux, protect func(http.Handler) http.Handler) {}
+func (s *server) routePages(mux *http.ServeMux, protect func(http.Handler) http.Handler) {
+	mux.Handle("GET /{$}", protect(s.page("home", "Dashboard", nil)))
+	mux.Handle("GET /network", protect(s.page("network", "Network", nil)))
+	mux.Handle("GET /settings", protect(s.page("settings", "Settings", func(d *pageData) {
+		d.WAN = strings.Join(s.st.Settings().WANInterfaces, ", ")
+	})))
+}

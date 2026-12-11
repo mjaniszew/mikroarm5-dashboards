@@ -1,0 +1,18 @@
+{{define "content"}}
+<div id="stale-banner" class="banner" hidden>Router data is stale: <span id="stale-msg"></span></div>
+<section class="cards" id="hardware">
+<div class="card"><h2>CPU</h2><div class="value" id="cpu">-</div></div>
+<div class="card"><h2>Memory</h2><div class="value" id="mem">-</div></div>
+<div class="card"><h2>Disk</h2><div class="value" id="disk">-</div></div>
+<div class="card"><h2>Temperature</h2><div class="value" id="temp">-</div></div>
+</section>
+<section class="cards" id="network">
+<div class="card"><h2>Total RX</h2><div class="value" id="total-rx">-</div></div>
+</section>
+<section id="wan-section"{{if not .HasWAN}} hidden{{end}} class="cards">
+<div class="card"><h2>WAN RX</h2><div class="value" id="wan-rx">-</div></div>
+<div class="card"><h2>WAN TX</h2><div class="value" id="wan-tx">-</div></div>
+<div class="card"><h2>WAN interfaces</h2><div class="value small" id="wan">-</div></div>
+</section>
+<p class="meta" id="device-info"></p>
+{{end}}

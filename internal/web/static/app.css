@@ -1,0 +1,24 @@
+/* Minimal functional styling; full theme is a later task. */
+body { font-family: system-ui, sans-serif; margin: 0; }
+.app { display: flex; min-height: 100vh; }
+.sidebar { width: 200px; padding: 1rem; border-right: 1px solid #ccc; display: flex; flex-direction: column; }
+.sidebar .brand { font-weight: bold; margin-bottom: 1rem; }
+.menu { display: flex; flex-direction: column; flex: 1; }
+.menu a { padding: .5rem; text-decoration: none; color: inherit; }
+.menu a.active { font-weight: bold; background: #eee; }
+.main { flex: 1; }
+.topbar { display: flex; align-items: center; gap: 1rem; padding: .5rem 1rem; border-bottom: 1px solid #ccc; }
+.topbar .page-title { flex: 1; font-size: 1.2rem; margin: 0; }
+.content { padding: 1rem; }
+.cards { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
+.card { border: 1px solid #ccc; padding: 1rem; min-width: 160px; }
+.card h2 { font-size: .9rem; margin: 0 0 .5rem; }
+.value { font-size: 1.5rem; }
+.value.small { font-size: 1rem; }
+.table { width: 100%; border-collapse: collapse; }
+.table th, .table td { text-align: left; padding: .4rem; border-bottom: 1px solid #ddd; }
+.form { display: flex; flex-direction: column; gap: .5rem; max-width: 420px; }
+.error { color: #b00020; }
+.banner { background: #fff3cd; padding: .5rem 1rem; margin-bottom: 1rem; }
+.login-card { display: flex; flex-direction: column; gap: .5rem; max-width: 320px; margin: 10vh auto; }
+[hidden] { display: none !important; }

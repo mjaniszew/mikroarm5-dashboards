@@ -262,3 +262,106 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/", "/network", "/settings"} {
+		w := e.do(httptest.NewRequest("GET", p, nil), nil)
+		if w.Code != 303 || w.Header().Get("Location") != "/login" {
+			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
+func TestPagesAuthedActiveNav(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	cases := []struct{ path, active, marker string }{
+		{"/", `href="/"`, `id="cpu"`},
+		{"/network", `href="/network"`, `id="ifaces"`},
+		{"/settings", `href="/settings"`, `id="wan-input"`},
+	}
+	for _, tc := range cases {
+		w := e.do(httptest.NewRequest("GET", tc.path, nil), c)
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Header().Get("Content-Type"))
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, tc.marker) || !strings.Contains(body, "MikroArm5 Dash") || !strings.Contains(body, "hEXer") {
+			t.Errorf("%s missing content", tc.path)
+		}
+		if n := strings.Count(body, `aria-current="page"`); n != 1 {
+			t.Errorf("%s: aria-current count %d", tc.path, n)
+		}
+		want := `<a ` + tc.active + ` class="active" aria-current="page">`
+		if !strings.Contains(body, want) {
+			t.Errorf("%s: active nav %q not found", tc.path, want)
+		}
+		if !strings.Contains(body, `action="/logout"`) {
+			t.Errorf("%s: no logout form", tc.path)
+		}
+	}
+}
+
+func TestHomeWANSectionHidden(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/", nil), c).Body.String()
+	if !strings.Contains(body, `id="wan-section" hidden`) {
+		t.Fatal("wan section should be hidden")
+	}
+	e.st.SetSettings("wan_eth1")
+	col := stats.NewCollector(&stubClient{step: 100}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, nil, nil)
+	col.Tick(context.Background())
+	body = e.do(httptest.NewRequest("GET", "/", nil), c).Body.String()
+	if strings.Contains(body, `id="wan-section" hidden`) || !strings.Contains(body, `id="wan-section"`) {
+		t.Fatal("wan section should be visible")
+	}
+}
+
+func TestSettingsPagePrefilled(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	e.st.SetSettings("wan_eth1, lte1")
+	body := e.do(httptest.NewRequest("GET", "/settings", nil), c).Body.String()
+	if !strings.Contains(body, `value="wan_eth1, lte1"`) || !strings.Contains(body, `id="settings-msg"`) {
+		t.Fatal("settings form not prefilled")
+	}
+}
+
+func TestLoginPage(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(httptest.NewRequest("GET", "/login", nil), nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `name="username"`) || !strings.Contains(w.Body.String(), `name="password"`) {
+		t.Fatalf("%d", w.Code)
+	}
+	r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"nope"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = e.do(r, nil)
+	if w.Code != 401 || len(w.Result().Cookies()) != 0 || !strings.Contains(w.Body.String(), `class="error"`) {
+		t.Fatalf("bad login: %d %v", w.Code, w.Result().Cookies())
+	}
+}
+
+func TestLogout(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	r := httptest.NewRequest("POST", "/logout", nil)
+	w := e.do(r, c)
+	if w.Code != 303 || w.Header().Get("Location") != "/login" {
+		t.Fatalf("%d %s", w.Code, w.Header().Get("Location"))
+	}
+	if w := e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c); w.Code != 401 {
+		t.Fatalf("session survived logout: %d", w.Code)
+	}
+}
+
+func TestStatic(t *testing.T) {
+	e := newEnv(t)
+	for p, ct := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript"} {
+		w := e.do(httptest.NewRequest("GET", p, nil), nil)
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), ct) {
+			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+}

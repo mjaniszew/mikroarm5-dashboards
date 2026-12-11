@@ -1,0 +1,20 @@
+{{define "login"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in - MikroArm5 Dash</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+<form class="login-card" method="post" action="/login">
+<h1>MikroArm5 Dash</h1>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<label for="username">Username</label>
+<input type="text" id="username" name="username" autocomplete="username" required autofocus>
+<label for="password">Password</label>
+<input type="password" id="password" name="password" autocomplete="current-password" required>
+<button type="submit">Log in</button>
+</form>
+</body>
+</html>{{end}}

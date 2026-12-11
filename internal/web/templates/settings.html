@@ -1,0 +1,10 @@
+{{define "content"}}
+<div class="card">
+<form id="settings-form" class="form">
+<label for="wan-input">WAN interfaces (comma separated)</label>
+<input type="text" id="wan-input" name="wanInterfaces" value="{{.WAN}}" autocomplete="off">
+<button type="submit" id="save-btn">Save</button>
+<div id="settings-msg" class="msg" role="status"></div>
+</form>
+</div>
+{{end}}

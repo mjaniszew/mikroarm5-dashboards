@@ -1,0 +1,33 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} - MikroArm5 Dash</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="{{.Active}}">
+<div class="app">
+<aside class="sidebar">
+<div class="brand">MikroArm5 Dash</div>
+<nav class="menu">
+<a href="/"{{if eq .Active "home"}} class="active" aria-current="page"{{end}}>Dashboard</a>
+<a href="/network"{{if eq .Active "network"}} class="active" aria-current="page"{{end}}>Network</a>
+<a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>Settings</a>
+</nav>
+<form class="logout" method="post" action="/logout"><button type="submit">Log out</button></form>
+</aside>
+<div class="main">
+<header class="topbar">
+<span class="app-name">MikroArm5 Dash</span>
+<h1 class="page-title">{{.Title}}</h1>
+<span class="identity" id="identity">{{.Identity}}</span>
+</header>
+<main class="content">
+{{template "content" .}}
+</main>
+</div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}
