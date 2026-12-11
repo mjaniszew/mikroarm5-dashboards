@@ -188,7 +188,7 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
 - [x] API tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): JSON API`
 - [x] Page/auth-routing tests: confirm FAIL, implement, confirm PASS. 💾 Commit `feat(web): pages and navigation`
-- [ ] Wire `main.go` and run locally against `go run ./cmd/fakerouteros`. Manual curl check. 💾 Commit `feat: wire main`
+- [x] Wire `main.go` and run locally against `go run ./cmd/fakerouteros`. Manual curl check. 💾 Commit `feat: wire main`
 
 ### Task 8: UI styling to match dashboard.png
 
