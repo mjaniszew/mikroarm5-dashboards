@@ -4,9 +4,20 @@ import (
 	"embed"
 	"html/template"
 	"io/fs"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
 
 //go:embed templates/*.html
 var tplFS embed.FS
@@ -67,10 +78,18 @@ func (s *server) routePublic(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		ip := clientIP(r)
+		if s.lim.blocked(ip) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
+			s.render(w, http.StatusTooManyRequests, s.pages.login, "login", &pageData{Error: "Too many failed attempts. Try again later."})
+			return
+		}
 		if !s.auth.Check(r.FormValue("username"), r.FormValue("password")) {
+			s.lim.fail(ip)
 			s.render(w, http.StatusUnauthorized, s.pages.login, "login", &pageData{Error: "Invalid username or password."})
 			return
 		}
+		s.lim.reset(ip)
 		s.auth.Create(w)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})

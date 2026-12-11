@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,6 +41,7 @@ func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
 
 type env struct {
+	now     time.Time // fake clock for the login limiter
 	h       http.Handler
 	st      *stats.State
 	persist int
@@ -56,7 +58,9 @@ func newEnv(t *testing.T) *env {
 	clk = clk.Add(10 * time.Second)
 	col.Tick(context.Background())
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
-	e.h = New(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.now = clk
+	lim := newLimiter(func() time.Time { return e.now }, 0)
+	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim)
 	return e
 }
 
@@ -363,5 +367,56 @@ func TestStatic(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), ct) {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Content-Type"))
 		}
+	}
+}
+
+func (e *env) loginAs(pw string) int {
+	r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {pw}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return e.do(r, nil).Code
+}
+
+func TestLoginThrottle(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 5; i++ {
+		if c := e.loginAs("bad"); c != 401 {
+			t.Fatalf("attempt %d: %d", i, c)
+		}
+	}
+	if c := e.loginAs("pw"); c != 429 {
+		t.Fatalf("6th attempt with correct creds: %d", c)
+	}
+	e.now = e.now.Add(14 * time.Minute)
+	if c := e.loginAs("pw"); c != 429 {
+		t.Fatalf("inside window: %d", c)
+	}
+	e.now = e.now.Add(2 * time.Minute)
+	if c := e.loginAs("pw"); c != 303 {
+		t.Fatalf("after window: %d", c)
+	}
+}
+
+func TestLoginSuccessResetsCounter(t *testing.T) {
+	e := newEnv(t)
+	for round := 0; round < 3; round++ {
+		for i := 0; i < 4; i++ {
+			if c := e.loginAs("bad"); c != 401 {
+				t.Fatalf("%d", c)
+			}
+		}
+		if c := e.loginAs("pw"); c != 303 {
+			t.Fatalf("round %d success: %d", round, c)
+		}
+	}
+}
+
+func TestLimiterBounded(t *testing.T) {
+	now := time.Now()
+	l := newLimiter(func() time.Time { return now }, 0)
+	for i := 0; i < 5000; i++ {
+		l.fail(fmt.Sprintf("10.0.%d.%d", i/250, i%250))
+	}
+	if n := l.size(); n > maxLimiterEntries {
+		t.Fatalf("entries %d", n)
 	}
 }

@@ -21,14 +21,19 @@ type server struct {
 	persistNow func() error
 	log        *slog.Logger
 	pages      *pages
+	lim        *limiter
 }
 
 // New builds the HTTP handler.
 func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger) http.Handler {
+	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay))
+}
+
+func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &server{st: st, auth: a, persistNow: persistNow, log: logger}
+	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim}
 	s.pages = loadPages()
 
 	mux := http.NewServeMux()
