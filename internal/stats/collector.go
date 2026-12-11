@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
@@ -13,6 +14,9 @@ const (
 	dayFormat = "2006-01-02"
 	keepDays  = 30
 	bitsPerB  = 8
+
+	identityEvery   = 12              // fetch identity every Nth tick
+	rebootTolerance = 5 * time.Second // slack for uptime second-truncation
 )
 
 // Collector polls the router and updates State.
@@ -25,7 +29,11 @@ type Collector struct {
 	now          func() time.Time
 	log          *slog.Logger
 
-	prevTick time.Time // in-memory only; zero until first successful tick
+	prevTick   time.Time     // in-memory only; zero until first successful tick
+	prevUptime time.Duration // router uptime at prevTick
+	identAge   int           // ticks since identity was last fetched
+
+	persistMu sync.Mutex // serialises persist calls (collector vs HTTP handler)
 }
 
 // NewCollector builds a collector. now and logger may be nil.
@@ -43,25 +51,36 @@ func NewCollector(client routeros.Client, st *State, persist func(Persisted) err
 
 // PersistNow saves the current persisted state immediately.
 func (c *Collector) PersistNow() error {
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
 	return c.persist(c.st.Export())
 }
 
-// Tick performs one poll of the router.
+// Tick performs one poll of the router. Identity and health are non-fatal.
 func (c *Collector) Tick(ctx context.Context) error {
 	res, err := c.client.Resource(ctx)
 	if err == nil {
-		var h routeros.Health
 		var ifaces []routeros.Interface
-		h, err = c.client.Health(ctx)
+		ifaces, err = c.client.Interfaces(ctx)
 		if err == nil {
-			ifaces, err = c.client.Interfaces(ctx)
-		}
-		if err == nil {
-			identity, idErr := c.client.Identity(ctx)
-			if idErr != nil {
-				c.log.Warn("identity fetch failed", "err", idErr)
+			h, hErr := c.client.Health(ctx)
+			if hErr != nil {
+				c.log.Warn("health fetch failed", "err", hErr)
+				h = routeros.Health{}
 			}
-			c.apply(res, h, ifaces, identity, idErr == nil)
+			var identity string
+			haveIdentity := false
+			c.identAge++
+			if c.identAge >= identityEvery || c.st.Snapshot().Identity == "" {
+				var idErr error
+				if identity, idErr = c.client.Identity(ctx); idErr != nil {
+					c.log.Warn("identity fetch failed", "err", idErr)
+				} else {
+					haveIdentity = true
+					c.identAge = 0
+				}
+			}
+			c.apply(res, h, ifaces, identity, haveIdentity)
 			return nil
 		}
 	}
@@ -86,6 +105,17 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	// Router reboot: counters restarted from zero, so deltas are the raw
+	// values. In-process we compare uptimes; after a restart of this process
+	// the router rebooted if its uptime is shorter than the time since the
+	// persisted counters were recorded.
+	rebooted := false
+	if !c.prevTick.IsZero() {
+		rebooted = res.Uptime < c.prevUptime
+	} else if !st.p.CountersAt.IsZero() {
+		rebooted = res.Uptime+rebootTolerance < now.Sub(st.p.CountersAt)
+	}
+
 	views := make([]IfaceView, 0, len(ifaces))
 	seen := make([]string, 0, len(ifaces))
 	for _, in := range ifaces {
@@ -100,6 +130,9 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		// last one means reset/reboot, so the new value is the delta.
 		if last, ok := st.p.LastCounters[in.Name]; ok {
 			drx, dtx := delta(in.RxBytes, last.Rx), delta(in.TxBytes, last.Tx)
+			if rebooted {
+				drx, dtx = in.RxBytes, in.TxBytes
+			}
 			if elapsed > 0 {
 				v.RxBps = float64(drx) * bitsPerB / elapsed
 				v.TxBps = float64(dtx) * bitsPerB / elapsed
@@ -119,6 +152,20 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		st.p.LastCounters[in.Name] = Bytes{Rx: in.RxBytes, Tx: in.TxBytes}
 		views = append(views, v)
 	}
+
+	// drop counters of interfaces that vanished: if they come back they are
+	// baseline-only again.
+	inPoll := make(map[string]bool, len(seen))
+	for _, n := range seen {
+		inPoll[n] = true
+	}
+	for name := range st.p.LastCounters {
+		if !inPoll[name] {
+			delete(st.p.LastCounters, name)
+		}
+	}
+	st.p.LastUptimeSeconds = int64(res.Uptime / time.Second)
+	st.p.CountersAt = now
 
 	// prune old buckets (history of vanished interfaces is kept until it ages out)
 	for name, days := range st.p.Daily {
@@ -176,6 +223,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		UpdatedAt:    now,
 	}
 	c.prevTick = now
+	c.prevUptime = res.Uptime
 }
 
 func delta(cur, last uint64) uint64 {

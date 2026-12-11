@@ -26,6 +26,12 @@ type Persisted struct {
 	Settings     Settings                    `json:"settings"`
 	Daily        map[string]map[string]Bytes `json:"daily"`        // iface -> "2006-01-02" -> bytes
 	LastCounters map[string]Bytes            `json:"lastCounters"` // raw counters seen at last poll
+
+	// LastUptimeSeconds is the router uptime at the last poll and CountersAt
+	// the time LastCounters was recorded; together they let a restarted
+	// process detect that the router rebooted while it was down.
+	LastUptimeSeconds int64     `json:"lastUptimeSeconds,omitempty"`
+	CountersAt        time.Time `json:"countersAt,omitempty"`
 }
 
 // IfaceView is one row of the network page.
@@ -165,6 +171,9 @@ func (s *State) Export() Persisted {
 		Settings:     Settings{WANInterfaces: copyStrings(s.p.Settings.WANInterfaces)},
 		Daily:        make(map[string]map[string]Bytes, len(s.p.Daily)),
 		LastCounters: make(map[string]Bytes, len(s.p.LastCounters)),
+
+		LastUptimeSeconds: s.p.LastUptimeSeconds,
+		CountersAt:        s.p.CountersAt,
 	}
 	for k, days := range s.p.Daily {
 		m := make(map[string]Bytes, len(days))
