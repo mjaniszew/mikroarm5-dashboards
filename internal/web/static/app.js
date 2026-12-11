@@ -135,7 +135,8 @@
     var step = iw / (POINTS - 1), off = POINTS - buf.length;
     function X(i) { return L + (i + off) * step; }
     function Y(v) { return T + ih - ih * Math.min(v, max) / max; }
-    for (var k = POINTS - 1; k >= 0; k -= 6) {
+    var every = step * 6 >= 80 ? 6 : 12; // avoid overlapping time labels on narrow screens
+    for (var k = POINTS - 1; k >= 0; k -= every) {
       var bi = k - off;
       var x = L + k * step;
       s.appendChild(svg('line', { x1: x, x2: x, y1: T, y2: T + ih, 'class': 'grid' }));
