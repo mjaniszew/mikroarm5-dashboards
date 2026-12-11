@@ -1,0 +1,201 @@
+// Package stats keeps router statistics in memory and persists them.
+package stats
+
+import (
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
+)
+
+// Bytes is a pair of receive/transmit byte counts.
+type Bytes struct {
+	Rx uint64 `json:"rx"`
+	Tx uint64 `json:"tx"`
+}
+
+// Settings are user-editable settings.
+type Settings struct {
+	WANInterfaces []string `json:"wanInterfaces"`
+}
+
+// Persisted is the data saved to the data volume.
+type Persisted struct {
+	Version      int                         `json:"version"`
+	Settings     Settings                    `json:"settings"`
+	Daily        map[string]map[string]Bytes `json:"daily"`        // iface -> "2006-01-02" -> bytes
+	LastCounters map[string]Bytes            `json:"lastCounters"` // raw counters seen at last poll
+}
+
+// IfaceView is one row of the network page.
+type IfaceView struct {
+	Name     string
+	Type     string
+	Running  bool
+	Physical bool
+	RxBps    float64 // bits per second
+	TxBps    float64
+	Rx30d    uint64
+	Tx30d    uint64
+}
+
+// WANView aggregates the user-defined WAN interfaces.
+type WANView struct {
+	RxBps      float64
+	TxBps      float64
+	Interfaces []string // matched names
+	Unknown    []string // configured names not present on the router
+}
+
+// Snapshot is the latest view of the router state.
+type Snapshot struct {
+	Identity     string
+	Resource     routeros.Resource
+	TemperatureC *float64
+	TotalRxBps   float64  // physical interfaces only
+	WAN          *WANView // nil when WAN list is empty
+	Interfaces   []IfaceView
+	UpdatedAt    time.Time
+	Stale        bool
+	LastError    string
+}
+
+// State is the mutex-guarded in-memory state.
+type State struct {
+	mu   sync.Mutex
+	p    Persisted
+	snap Snapshot
+	seen []string // interface names seen at last successful poll
+}
+
+// NewState returns an empty state.
+func NewState() *State {
+	s := &State{}
+	s.p = emptyPersisted()
+	return s
+}
+
+func emptyPersisted() Persisted {
+	return Persisted{
+		Version:      1,
+		Daily:        map[string]map[string]Bytes{},
+		LastCounters: map[string]Bytes{},
+	}
+}
+
+func copyStrings(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	return append([]string{}, in...)
+}
+
+// Snapshot returns a copy of the latest snapshot.
+func (s *State) Snapshot() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copySnapshot(s.snap)
+}
+
+func copySnapshot(in Snapshot) Snapshot {
+	out := in
+	if in.TemperatureC != nil {
+		t := *in.TemperatureC
+		out.TemperatureC = &t
+	}
+	if in.WAN != nil {
+		w := *in.WAN
+		w.Interfaces = copyStrings(in.WAN.Interfaces)
+		w.Unknown = copyStrings(in.WAN.Unknown)
+		out.WAN = &w
+	}
+	if in.Interfaces != nil {
+		out.Interfaces = append([]IfaceView{}, in.Interfaces...)
+	}
+	return out
+}
+
+// Settings returns a copy of the current settings.
+func (s *State) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Settings{WANInterfaces: copyStrings(s.p.Settings.WANInterfaces)}
+}
+
+// SetSettings parses a comma separated WAN list, stores it and returns the
+// normalised settings plus names not present in the last seen interfaces.
+func (s *State) SetSettings(raw string) (Settings, []string) {
+	var names []string
+	dup := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		n := strings.TrimSpace(part)
+		if n == "" || dup[n] {
+			continue
+		}
+		dup[n] = true
+		names = append(names, n)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p.Settings.WANInterfaces = names
+	return Settings{WANInterfaces: copyStrings(names)}, unknownNames(names, s.seen)
+}
+
+func unknownNames(names, seen []string) []string {
+	have := map[string]bool{}
+	for _, n := range seen {
+		have[n] = true
+	}
+	var unknown []string
+	for _, n := range names {
+		if !have[n] {
+			unknown = append(unknown, n)
+		}
+	}
+	return unknown
+}
+
+// Export returns a deep copy of the persisted data.
+func (s *State) Export() Persisted {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := Persisted{
+		Version:      s.p.Version,
+		Settings:     Settings{WANInterfaces: copyStrings(s.p.Settings.WANInterfaces)},
+		Daily:        make(map[string]map[string]Bytes, len(s.p.Daily)),
+		LastCounters: make(map[string]Bytes, len(s.p.LastCounters)),
+	}
+	for k, days := range s.p.Daily {
+		m := make(map[string]Bytes, len(days))
+		for d, b := range days {
+			m[d] = b
+		}
+		out.Daily[k] = m
+	}
+	for k, b := range s.p.LastCounters {
+		out.LastCounters[k] = b
+	}
+	return out
+}
+
+// Import replaces persisted data (after loading from disk).
+func (s *State) Import(p Persisted) {
+	if p.Daily == nil {
+		p.Daily = map[string]map[string]Bytes{}
+	}
+	if p.LastCounters == nil {
+		p.LastCounters = map[string]Bytes{}
+	}
+	for k, v := range p.Daily {
+		if v == nil {
+			p.Daily[k] = map[string]Bytes{}
+		}
+	}
+	if p.Version == 0 {
+		p.Version = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p = p
+}
