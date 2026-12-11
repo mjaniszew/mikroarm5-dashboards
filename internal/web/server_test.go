@@ -1,0 +1,264 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/auth"
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/stats"
+)
+
+type stubClient struct{ step uint64 }
+
+func (s *stubClient) Resource(context.Context) (routeros.Resource, error) {
+	return routeros.Resource{CPULoad: 13, CPUCount: 2, FreeMem: 50, TotalMem: 100, FreeHDD: 0, TotalHDD: 0,
+		Uptime: 6418 * time.Second, Version: "7.25.3", Board: "hEX S"}, nil
+}
+func (s *stubClient) Health(context.Context) (routeros.Health, error) {
+	t := 53.0
+	return routeros.Health{TemperatureC: &t}, nil
+}
+func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
+	s.step++
+	n := s.step * 1_000_000
+	return []routeros.Interface{
+		{Name: "wan_eth1", Type: "ether", Running: true, RxBytes: n, TxBytes: n / 2},
+		{Name: "ether2", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
+	}, nil
+}
+func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
+
+type env struct {
+	h       http.Handler
+	st      *stats.State
+	persist int
+	perr    error
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{st: stats.NewState()}
+	clk := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
+	now := func() time.Time { return clk }
+	col := stats.NewCollector(&stubClient{}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, nil)
+	col.Tick(context.Background())
+	clk = clk.Add(10 * time.Second)
+	col.Tick(context.Background())
+	m := auth.New("admin", "pw", 24*time.Hour, nil)
+	e.h = New(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return e
+}
+
+func (e *env) do(r *http.Request, c *http.Cookie) *httptest.ResponseRecorder {
+	if c != nil {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+func (e *env) login(t *testing.T) *http.Cookie {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"pw"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := e.do(r, nil)
+	if w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatalf("login: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	cs := w.Result().Cookies()
+	if len(cs) != 1 {
+		t.Fatal("no cookie")
+	}
+	return cs[0]
+}
+
+func jsonReq(method, path, body string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func decode(t *testing.T, w *httptest.ResponseRecorder) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatalf("bad json %q: %v", w.Body.String(), err)
+	}
+	return v
+}
+
+func keys(m map[string]any) []string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
+func TestHealthzNoAuth(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(httptest.NewRequest("GET", "/healthz", nil), nil)
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "ok" {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestAPIUnauthorized(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings"} {
+		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	if w := e.do(jsonReq("POST", "/api/settings", `{}`), nil); w.Code != 401 {
+		t.Errorf("post: %d", w.Code)
+	}
+}
+
+func TestDashboardJSON(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	m := decode(t, w).(map[string]any)
+	want := "board,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,updatedAt,uptime,version,wan"
+	if got := strings.Join(keys(m), ","); got != want {
+		t.Fatalf("keys %s", got)
+	}
+	if m["identity"] != "hEXer" || m["board"] != "hEX S" || m["version"] != "7.25.3" || m["uptime"] != "1h46m58s" {
+		t.Fatalf("%v", m)
+	}
+	if m["cpu"].(float64) != 13 || m["cpuCount"].(float64) != 2 || m["temperatureC"].(float64) != 53 {
+		t.Fatalf("%v", m)
+	}
+	mem := m["memory"].(map[string]any)
+	if mem["used"].(float64) != 50 || mem["total"].(float64) != 100 || mem["pct"].(float64) != 50 {
+		t.Fatalf("mem %v", mem)
+	}
+	disk := m["disk"].(map[string]any)
+	if disk["pct"].(float64) != 0 {
+		t.Fatalf("disk %v", disk)
+	}
+	if m["wan"] != nil {
+		t.Fatalf("wan should be null: %v", m["wan"])
+	}
+	if m["totalRxBps"].(float64) <= 0 {
+		t.Fatalf("totalRxBps %v", m["totalRxBps"])
+	}
+	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDashboardWAN(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(jsonReq("POST", "/api/settings", `{"wanInterfaces":"wan_eth1, lte1"}`), c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	// next tick populates WAN view
+	col := stats.NewCollector(&stubClient{step: 100}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, nil, nil)
+	col.Tick(context.Background())
+	w = e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
+	m := decode(t, w).(map[string]any)
+	wan, ok := m["wan"].(map[string]any)
+	if !ok {
+		t.Fatalf("wan: %v", m["wan"])
+	}
+	if got := strings.Join(keys(wan), ","); got != "interfaces,rxBps,txBps,unknown" {
+		t.Fatalf("wan keys %s", got)
+	}
+	if len(wan["interfaces"].([]any)) != 1 || len(wan["unknown"].([]any)) != 1 {
+		t.Fatalf("%v", wan)
+	}
+}
+
+func TestInterfacesJSON(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/interfaces", nil), c)
+	arr := decode(t, w).([]any)
+	if len(arr) != 2 {
+		t.Fatalf("%v", arr)
+	}
+	first := arr[0].(map[string]any)
+	if got := strings.Join(keys(first), ","); got != "name,physical,running,rx30d,rxBps,tx30d,txBps,type" {
+		t.Fatalf("keys %s", got)
+	}
+	if first["name"] != "ether2" || arr[1].(map[string]any)["name"] != "wan_eth1" {
+		t.Fatalf("not sorted: %v", arr)
+	}
+}
+
+func TestSettingsRoundTrip(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/settings", nil), c)
+	m := decode(t, w).(map[string]any)
+	if m["wanInterfaces"] != "" || len(m["unknown"].([]any)) != 0 {
+		t.Fatalf("%v", m)
+	}
+	w = e.do(jsonReq("POST", "/api/settings", `{"wanInterfaces":"wan_eth1,  lte1"}`), c)
+	m = decode(t, w).(map[string]any)
+	if w.Code != 200 || m["wanInterfaces"] != "wan_eth1, lte1" || len(m["unknown"].([]any)) != 1 || m["unknown"].([]any)[0] != "lte1" {
+		t.Fatalf("%d %v", w.Code, m)
+	}
+	if e.persist != 1 {
+		t.Fatalf("persist=%d", e.persist)
+	}
+	m = decode(t, e.do(httptest.NewRequest("GET", "/api/settings", nil), c)).(map[string]any)
+	if m["wanInterfaces"] != "wan_eth1, lte1" {
+		t.Fatalf("%v", m)
+	}
+}
+
+func TestSettingsErrors(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	if w := e.do(jsonReq("POST", "/api/settings", `{bad`), c); w.Code != 400 {
+		t.Errorf("bad json: %d", w.Code)
+	}
+	big := `{"wanInterfaces":"` + strings.Repeat("a", 5000) + `"}`
+	if w := e.do(jsonReq("POST", "/api/settings", big), c); w.Code != 400 {
+		t.Errorf("big: %d", w.Code)
+	}
+	r := httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"wanInterfaces":"a"}`))
+	r.Header.Set("Content-Type", "text/plain")
+	if w := e.do(r, c); w.Code != 415 {
+		t.Errorf("ctype: %d", w.Code)
+	}
+	e.perr = errors.New("disk full")
+	w := e.do(jsonReq("POST", "/api/settings", `{"wanInterfaces":"a"}`), c)
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "error") {
+		t.Errorf("persist err: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/healthz", "/api/dashboard", "/login"} {
+		w := e.do(httptest.NewRequest("GET", p, nil), nil)
+		h := w.Header()
+		if h.Get("Content-Security-Policy") != "default-src 'self'; img-src 'self' data:" ||
+			h.Get("X-Frame-Options") != "DENY" || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s headers: %v", p, h)
+		}
+	}
+}
