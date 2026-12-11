@@ -7,12 +7,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 )
 
 const fileName = "state.json"
 
 // ErrCorrupt is returned by Load when the state file is not valid JSON.
 var ErrCorrupt = errors.New("storage: corrupt state file")
+
+// saveMu serialises saves within the process.
+var saveMu sync.Mutex
 
 // Save atomically writes v as JSON to dir/state.json.
 func Save(dir string, v any) error {
@@ -24,11 +29,13 @@ func Save(dir string, v any) error {
 		return fmt.Errorf("storage: mkdir: %w", err)
 	}
 	final := filepath.Join(dir, fileName)
-	tmp := final + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	f, err := os.CreateTemp(dir, "state-*.tmp")
 	if err != nil {
 		return fmt.Errorf("storage: create tmp: %w", err)
 	}
+	tmp := f.Name()
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		os.Remove(tmp)
@@ -43,10 +50,22 @@ func Save(dir string, v any) error {
 		os.Remove(tmp)
 		return fmt.Errorf("storage: close: %w", err)
 	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("storage: chmod: %w", err)
+	}
 	if err := os.Rename(tmp, final); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("storage: rename: %w", err)
 	}
+	// Make the rename durable. Failing to open the directory is an error;
+	// a failing Sync is ignored (unsupported on some platforms/filesystems).
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("storage: open dir: %w", err)
+	}
+	_ = d.Sync()
+	d.Close()
 	return nil
 }
 
@@ -64,4 +83,16 @@ func Load(dir string, v any) error {
 		return fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}
 	return nil
+}
+
+// Quarantine renames dir/state.json to state.json.corrupt-<unix> so a fresh
+// state can be started without destroying the damaged file. It returns the
+// new path.
+func Quarantine(dir string) (string, error) {
+	src := filepath.Join(dir, fileName)
+	dst := fmt.Sprintf("%s.corrupt-%d", src, time.Now().Unix())
+	if err := os.Rename(src, dst); err != nil {
+		return "", fmt.Errorf("storage: quarantine: %w", err)
+	}
+	return dst, nil
 }

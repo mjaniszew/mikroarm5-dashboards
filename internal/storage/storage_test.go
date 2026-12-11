@@ -4,6 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -66,5 +70,62 @@ func TestFailedSaveKeepsOriginal(t *testing.T) {
 	var v state
 	if err := Load(dir, &v); err != nil || v.A != 1 {
 		t.Errorf("v=%+v err=%v", v, err)
+	}
+}
+
+func TestConcurrentSave(t *testing.T) {
+	dir := t.TempDir()
+	var payloads []state
+	for i := 0; i < 16; i++ {
+		m := map[string]uint64{}
+		for j := 0; j < 1+i*200; j++ {
+			m["k"+strconv.Itoa(j)] = uint64(j)
+		}
+		payloads = append(payloads, state{A: i, M: m})
+	}
+	var wg sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		for _, p := range payloads {
+			wg.Add(1)
+			go func(p state) {
+				defer wg.Done()
+				if err := Save(dir, p); err != nil {
+					t.Error(err)
+				}
+			}(p)
+		}
+	}
+	wg.Wait()
+	var out state
+	if err := Load(dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, payloads[out.A]) {
+		t.Fatalf("loaded state matches no payload (A=%d)", out.A)
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 {
+		t.Errorf("leftover files: %v", ents)
+	}
+}
+
+func TestQuarantine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name, err := Quarantine(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filepath.Base(name), "state.json.corrupt-") {
+		t.Errorf("name %q", name)
+	}
+	if b, err := os.ReadFile(name); err != nil || string(b) != "{bad" {
+		t.Errorf("quarantined content %q %v", b, err)
+	}
+	var s state
+	if err := Load(dir, &s); err != nil {
+		t.Errorf("load after quarantine: %v", err)
 	}
 }
