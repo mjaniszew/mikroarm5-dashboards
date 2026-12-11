@@ -28,7 +28,7 @@
 | Other env | `ROUTER_ADDRESS` (default `12.0.10.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
 | Rates | Built from `rx-byte`/`tx-byte` deltas between polls, which takes one `/rest/interface` call per poll. A counter reset (new < old) counts the new value as the delta. |
 | 30-day totals | Per interface, per day buckets (`YYYY-MM-DD` → rx, tx bytes). Buckets older than 30 days are pruned. |
-| "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `sfp`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Open question.* |
+| "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `sfp`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Confirmed by user.* |
 | WAN section | Hidden when the WAN list is empty. Unknown names in the list are ignored and shown as a warning on the Settings page. |
 | Persistence | Atomic JSON write (tmp file + rename) to `$DATA_DIR/state.json`. A corrupt or missing file means starting empty and logging a warning. |
 | Image | Multi-stage build: `golang:1.27-alpine` on `$BUILDPLATFORM` cross-compiles with `GOARCH=arm GOARM=5 CGO_ENABLED=0 -ldflags="-s -w"`, then the binary goes into `FROM scratch` with `VOLUME /data` and `EXPOSE 8080`. It's exported as a docker-archive `.tar` for RouterOS `/container add file=`. |
@@ -221,7 +221,7 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 - [x] Check the device facts via `/rest/system/resource` (done 2026-12-11: `architecture-name=arm`, `cpu-count=2`, board `hEX S`, RouterOS `7.25.3`, 512 MB RAM, 128 MB disk)
 - [ ] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
 - [ ] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
-- [ ] Deploy on the hEX S (container package, veth, mount `/data`, envs). The user does this by following `docs/DEPLOYMENT.md`, or I do it if given admin access. Afterwards, confirm the UI is reachable and `state.json` is written to the router disk after 10 min. 💾 Commit the proof.
+- [ ] Hand the user `dist/mikroarm5-dashboards-armv5.tar` and `docs/DEPLOYMENT.md`. The user deploys on the hEX S.
 
 ### Task 11: Documentation
 
@@ -231,9 +231,9 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 - [ ] 💾 Commit `docs: implementation and deployment guides`
 - [ ] Final: run `go test ./... -race`, `go vet ./...` and the smoke test; request a code review (superpowers:requesting-code-review); hand off without pushing.
 
-## Open questions for review
+## Resolved decisions (user review 2026-12-11)
 
-1. **Total RX:** use physical interfaces only (recommended, avoids double counting) or literally every interface?
-2. **Screenshot widgets** outside the spec (connections, top talkers, WireGuard, latency): leave them out (recommended) or add some?
-3. **Deployment:** the REST credentials are resolved (temporary user). Will you deploy onto the hEX S yourself using `docs/DEPLOYMENT.md`, or give me admin access?
-4. ~~Architecture~~ resolved: the router reports `architecture-name=arm`, so the `GOARM=5` build is compatible.
+1. Total RX counts **physical interfaces only**.
+2. Screenshot widgets outside the spec are **skipped for now**.
+3. **The user deploys** onto the hEX S using `docs/DEPLOYMENT.md`. The deployment step in Task 10 is limited to providing the image tar and the guide.
+4. Architecture confirmed: `arm`.
