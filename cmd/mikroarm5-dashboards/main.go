@@ -51,7 +51,12 @@ func run() int {
 	var p stats.Persisted
 	switch err := storage.Load(cfg.DataDir, &p); {
 	case errors.Is(err, storage.ErrCorrupt):
-		logger.Warn("state file corrupt, starting fresh", "err", err)
+		moved, qErr := storage.Quarantine(cfg.DataDir)
+		if qErr != nil {
+			logger.Error("cannot quarantine corrupt state", "err", qErr)
+			return 1
+		}
+		logger.Warn("state file corrupt, moved aside and starting fresh", "err", err, "moved", moved)
 	case err != nil:
 		logger.Error("cannot load state", "err", err)
 		return 1
@@ -68,6 +73,10 @@ func run() int {
 		Addr:              cfg.ListenAddr,
 		Handler:           web.New(st, am, col.PersistNow, logger),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
