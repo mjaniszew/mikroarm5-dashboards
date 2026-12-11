@@ -41,3 +41,5 @@ docs/tasks
 # build output and runtime data
 dist/
 data/
+/mikroarm5-dashboards
+/fakerouteros
