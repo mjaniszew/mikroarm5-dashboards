@@ -118,9 +118,9 @@ Tests against an `httptest.Server` wrapping `fake.Handler`:
 - a non-JSON or 500 response returns an error, and a timeout is honoured through ctx
 - `routeros.New` uses an `http.Client` with a 5s timeout
 
-- [ ] Write the tests and fixtures, then confirm FAIL
-- [ ] Implement the client and fake, then confirm PASS
-- [ ] 💾 Commit `feat(routeros): REST client with fake server`
+- [x] Write the tests and fixtures, then confirm FAIL
+- [x] Implement the client and fake, then confirm PASS
+- [x] 💾 Commit `feat(routeros): REST client with fake server`
 
 ### Task 4: Storage (TDD)
 
@@ -130,7 +130,7 @@ Tests: a save/load round trip in `t.TempDir()`; loading a missing file returns z
 
 API: `Save(dir string, v any) error`, `Load(dir string, v any) error`.
 
-- [ ] Write the tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(storage): atomic JSON persistence`
+- [x] Write the tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(storage): atomic JSON persistence`
 
 ## Chunk 2: Core logic
 

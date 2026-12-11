@@ -3,8 +3,8 @@
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 
 ## Current
-- Task: 3 – RouterOS REST client
-- Next step: write failing client tests
+- Task: 5 – Stats state + collector
+- Next step: write failing state tests
 - Blockers: none
 
 ## Log
@@ -12,3 +12,5 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 |---|---|---|---|
 | 2026-12-11 | 1 – Scaffolding | 8703b90 | go module, main stub, armv5 build verified |
 | 2026-12-11 | 2 – Config | 5d5c07c | env config, tests pass |
+| 2026-12-11 | 3 – RouterOS client | 6d3c7cf | REST client, fake server, real fixtures |
+| 2026-12-11 | 4 – Storage | 0ded8e0 | atomic JSON persistence |
