@@ -27,6 +27,19 @@ DASHBOARD_USER=dev DASHBOARD_PASSWORD=dev ROUTER_USER=admin ROUTER_PASSWORD=admi
   ROUTER_ADDRESS=127.0.0.1:18080 DATA_DIR=./data LISTEN_ADDR=:8080 go run ./cmd/mikroarm5-dashboards
 ```
 
+## Local test stack (Docker Compose)
+
+```sh
+docker compose up --build        # app + fake RouterOS, http://127.0.0.1:8080 (admin / admin)
+docker compose down -v           # stop and drop the data volume
+
+# against a real router (credentials come from your shell, never from a file)
+ROUTER_ADDRESS=12.0.10.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
+  docker compose up --build --no-deps dashboards
+```
+
+The app runs as `linux/arm/v5` under QEMU by default. Set `PLATFORM=linux/arm64` for a faster native build. See the header of `compose.yaml` for all overridable variables.
+
 ## Docs
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md) - purpose and features

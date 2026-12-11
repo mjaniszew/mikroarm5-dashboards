@@ -1,0 +1,57 @@
+# Local test stack: dashboards app + fake RouterOS REST server.
+#
+#   docker compose up --build            # app on http://127.0.0.1:8080 (login admin / admin)
+#   docker compose down                  # stop (add -v to also drop the data volume)
+#
+# Against the real router instead of the fake one (no credentials are stored here;
+# pass them from your shell):
+#
+#   ROUTER_ADDRESS=12.0.10.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
+#     docker compose up --build --no-deps dashboards
+#
+# The app builds for linux/arm/v5 by default and runs under QEMU emulation, like it
+# would on the hEX S. For a faster native build set PLATFORM, e.g. PLATFORM=linux/arm64.
+# Every default below is for local testing only.
+
+name: mikroarm5-dashboards
+
+services:
+  fakerouteros:
+    build:
+      context: .
+      target: fakerouteros
+    command:
+      - -listen=:18080
+      - -user=${FAKE_ROUTER_USER:-admin}
+      - -pass=${FAKE_ROUTER_PASSWORD:-admin}
+    restart: unless-stopped
+
+  dashboards:
+    build:
+      context: .
+      args:
+        VERSION: compose
+    image: mikroarm5-dashboards:compose
+    platform: ${PLATFORM:-linux/arm/v5}
+    depends_on:
+      - fakerouteros
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
+    environment:
+      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-admin}
+      ROUTER_ADDRESS: ${ROUTER_ADDRESS:-fakerouteros:18080}
+      ROUTER_SCHEME: ${ROUTER_SCHEME:-http}
+      ROUTER_INSECURE_TLS: ${ROUTER_INSECURE_TLS:-false}
+      ROUTER_USER: ${ROUTER_USER:-${FAKE_ROUTER_USER:-admin}}
+      ROUTER_PASSWORD: ${ROUTER_PASSWORD:-${FAKE_ROUTER_PASSWORD:-admin}}
+      POLL_INTERVAL: ${POLL_INTERVAL:-5s}
+      PERSIST_INTERVAL: ${PERSIST_INTERVAL:-1m}
+      TZ: ${TZ:-Europe/Warsaw}
+    volumes:
+      - dashboards-data:/data
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+volumes:
+  dashboards-data:
