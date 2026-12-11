@@ -1,0 +1,24 @@
+{
+    "identity": "hEXer",
+    "board": "hEX S",
+    "version": "7.25.3",
+    "uptime": "1h49m15s",
+    "cpu": 35,
+    "cpuCount": 2,
+    "memory": {
+        "used": 92467200,
+        "total": 536870912,
+        "pct": 17
+    },
+    "disk": {
+        "used": 25624576,
+        "total": 134217728,
+        "pct": 19
+    },
+    "temperatureC": 51.9,
+    "totalRxBps": 30985007.820786767,
+    "wan": null,
+    "stale": false,
+    "lastError": "",
+    "updatedAt": "2026-12-11T20:05:20Z"
+}

@@ -1,0 +1,51 @@
+[
+    {
+        "Id": "sha256:605bd4a4c1360235799ec767fb3fa4913afe829950adb746e8e8cf3162c241e0",
+        "RepoTags": [
+            "mikroarm5-dashboards:smoke"
+        ],
+        "RepoDigests": [],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-11T20:05:01.801608719Z",
+        "Config": {
+            "ExposedPorts": {
+                "8080/tcp": {}
+            },
+            "Env": [
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "DATA_DIR=/data",
+                "LISTEN_ADDR=:8080"
+            ],
+            "Entrypoint": [
+                "/mikroarm5-dashboards"
+            ],
+            "Volumes": {
+                "/data": {}
+            },
+            "WorkingDir": "/"
+        },
+        "Architecture": "arm",
+        "Variant": "v5",
+        "Os": "linux",
+        "Size": 10009351,
+        "GraphDriver": {
+            "Data": {
+                "LowerDir": "/var/lib/docker/overlay2/vf3z31487jswhh2xcru6hxtgb/diff",
+                "MergedDir": "/var/lib/docker/overlay2/myaamld8xibyfylyz2aprk9fw/merged",
+                "UpperDir": "/var/lib/docker/overlay2/myaamld8xibyfylyz2aprk9fw/diff",
+                "WorkDir": "/var/lib/docker/overlay2/myaamld8xibyfylyz2aprk9fw/work"
+            },
+            "Name": "overlay2"
+        },
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:1f640060dda255963a4da62ca65a61459432d2341be2e1f3e1bc1dc4dd2dc78f",
+                "sha256:dcb85c87d5582bf7cd4e6be0087a8234f565159df367cf0186e83ddd97f90c38"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-11T20:05:01.821739886Z"
+        }
+    }
+]
