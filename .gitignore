@@ -38,3 +38,6 @@ go.work.sum
 
 # project
 docs/tasks
+# build output and runtime data
+dist/
+data/
