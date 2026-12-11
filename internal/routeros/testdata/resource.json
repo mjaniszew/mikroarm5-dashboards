@@ -1,0 +1,19 @@
+{
+ "architecture-name": "arm",
+ "bad-blocks": "0",
+ "board-name": "hEX S",
+ "build-time": "2026-12-07 12:09:26",
+ "cpu": "ARM",
+ "cpu-count": "2",
+ "cpu-load": "0",
+ "free-hdd-space": "108593152",
+ "free-memory": "444403712",
+ "minimum-version": "7.20",
+ "platform": "MikroTik",
+ "total-hdd-space": "134217728",
+ "total-memory": "536870912",
+ "uptime": "1h49m15s",
+ "version": "7.25.3",
+ "write-sect-since-reboot": "166",
+ "write-sect-total": "21113"
+}

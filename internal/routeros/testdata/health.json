@@ -1,0 +1,14 @@
+[
+ {
+  ".id": "*D",
+  "name": "voltage",
+  "type": "V",
+  "value": "23.7"
+ },
+ {
+  ".id": "*1BBD",
+  "name": "board-temperature1",
+  "type": "C",
+  "value": "53"
+ }
+]
