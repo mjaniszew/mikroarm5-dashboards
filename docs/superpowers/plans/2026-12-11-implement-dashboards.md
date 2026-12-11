@@ -158,8 +158,8 @@ Tests (fake client + fake clock):
 - a router error keeps the last good snapshot, marks `Stale=true` and records `LastError`
 - `Run` calls the persist function after `PERSIST_INTERVAL` (fake ticker/short interval) and once more on ctx cancel
 
-- [ ] Write the state tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(stats): in-memory state and settings`
-- [ ] Write the collector tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(stats): collector with rates, WAN aggregation, 30-day totals`
+- [x] Write the state tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(stats): in-memory state and settings`
+- [x] Write the collector tests and confirm FAIL, then implement and confirm PASS. 💾 Commit `feat(stats): collector with rates, WAN aggregation, 30-day totals`
 
 ### Task 6: Auth (TDD)
 
