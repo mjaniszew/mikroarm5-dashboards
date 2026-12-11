@@ -23,3 +23,4 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 | 2026-12-11 | 10 – Real-router verification | (this commit) | armv5 image (QEMU) against 12.0.10.1: real data on all pages, screenshots in docs/proof/screenshots/real, API in docs/proof/api/real; embedded tzdata so TZ env works in scratch |
 | 2026-12-11 | 11 – Documentation | see git log | IMPLEMENTATION.md, DEPLOYMENT.md (checked against manual.mikrotik.com), README |
 | 2026-12-11 | Review fixes | see git log (`fix(...)` commits) | unique temp + mutex + dir fsync + quarantine, LastCounters cleanup, non-fatal health, login throttling, reboot detection, server timeouts, lighter router polling; race tests and smoke pass |
+| 2026-12-11 | Final verification | (this commit) | tests -race, vet, gofmt clean; smoke passed; final armv5 image re-verified against 12.0.10.1 (11 interfaces, temp 53 °C, TZ honoured, state.json on stop). Ready for user deployment. |

@@ -156,7 +156,9 @@ Invalid configuration prints all errors and exits with code 1.
 ## Known limitations and future work
 
 - Login throttling: after 5 failed logins within 15 minutes a client IP gets `429` until the window expires; each failed attempt also costs ~300ms. State is in memory (max 1024 IPs) and keyed by the connection's remote address, so behind a reverse proxy all clients share one IP. One shared dashboard account; expose only on the LAN.
-- Deferred review items M4, M7 and M8 are not implemented.
+- No guard against router clock jumps: the hEX S has no RTC, so a large forward jump (e.g. a bad NTP answer) would prune every daily bucket older than the new "today − 29 days", and a clock in the past puts bytes into a bogus day.
+- Uptime is shown in Go duration format (`123h4m5s`) rather than RouterOS style (`5d3h4m5s`).
+- The session cookie has no `Secure` flag. That's correct for plain HTTP on the LAN; add it if the app is ever served behind HTTPS.
 - Sessions are in memory and lost on restart.
 - REST traffic to the router is plain HTTP by default (inside the router, but unencrypted). Use `www-ssl` with `ROUTER_SCHEME=https` (and `ROUTER_INSECURE_TLS=true` for a self-signed certificate) for a stronger setup.
 - Rates are averages between polls; the dashboard traffic chart is built in the browser from polled values and is not persisted.
