@@ -3,8 +3,8 @@
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 
 ## Current
-- Task: 11 – Documentation
-- Next step: write docs/IMPLEMENTATION.md, docs/DEPLOYMENT.md, README quick start; then final review
+- Task: Done – awaiting user deployment and final review
+- Next step: user deploys on the hEX S per docs/DEPLOYMENT.md; final test/vet/smoke run and code review
 - Blockers: none
 
 ## Log
@@ -21,3 +21,4 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 | 2026-12-11 | 9 – Dockerfile + smoke test | 65bc58b | scratch armv5 image 10.0MB, tar 3.9MB, smoke passes under QEMU; archive is hybrid docker/OCI format |
 | 2026-12-11 | 9b – RouterOS archive format | 65c57dd | build-image.sh converts the buildx output to the classic docker-save layout (scripts/to-classic-archive.py); verified with docker load + run |
 | 2026-12-11 | 10 – Real-router verification | (this commit) | armv5 image (QEMU) against 12.0.10.1: real data on all pages, screenshots in docs/proof/screenshots/real, API in docs/proof/api/real; embedded tzdata so TZ env works in scratch |
+| 2026-12-11 | 11 – Documentation | see git log | IMPLEMENTATION.md, DEPLOYMENT.md (checked against manual.mikrotik.com), README |

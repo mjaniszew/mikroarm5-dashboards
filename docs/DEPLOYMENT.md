@@ -1,0 +1,182 @@
+# Deployment on MikroTik hEX S (RouterOS 7.25)
+
+Target: hEX S (E60iUGS, `architecture-name=arm`, 128 MB flash, 512 MB RAM), RouterOS 7.25.x. Commands use the RouterOS 7.25 syntax (`/container/mounts` and `/container/envs` lists referenced with `mountlists=` / `envlists=`; `available-from` on services). Replace everything in `<angle brackets>` with your own values and never reuse the placeholder passwords.
+
+Addressing used below (change if it clashes with your LAN):
+
+| Item | Value |
+|---|---|
+| Container subnet | `172.17.0.0/24` |
+| Bridge (router side, also `ROUTER_ADDRESS`) | `172.17.0.1` |
+| Container veth | `172.17.0.2/24`, gateway `172.17.0.1` |
+| Router LAN address (example) | `192.168.88.1` |
+
+## 1. Prerequisites
+
+1. Build the image on your computer (needs Docker with buildx):
+
+   ```
+   ./scripts/build-image.sh
+   ```
+
+   Upload `dist/mikroarm5-dashboards-armv5.tar` (classic docker-save layout, about 10 MB). `dist/mikroarm5-dashboards-armv5-oci.tar` is a fallback.
+2. Install the `container` package: download the "Extra packages" archive for `arm` matching your RouterOS version from mikrotik.com/download, upload `container-7.25.x-arm.npk` to the router, then reboot:
+
+   ```
+   /system/reboot
+   ```
+3. Enable container mode in device-mode (requires physical access):
+
+   ```
+   /system/device-mode/update container=yes
+   ```
+
+   Then confirm within 5 minutes by pressing the reset/mode button on the router, or by cutting power (cold reboot). A regular software reboot cancels the request. Verify afterwards:
+
+   ```
+   /system/device-mode/print
+   ```
+4. Storage: the hEX S has 128 MB flash and a USB port. MikroTik recommends keeping container data on an attached disk rather than built-in flash. This app needs very little (image extraction about 10 MB, state file a few kB), so internal flash works, but a USB stick (`disk1`) is preferable if you have one because state is rewritten every 10 minutes. Paths below use `disk1/...`; for internal flash use plain directory names such as `containers/mikroarm5-dashboards`. Check free space:
+
+   ```
+   /system/resource/print
+   /disk/print
+   ```
+
+## 2. Read-only REST account
+
+The REST API needs both the `rest-api` and `api` policies (without `api` requests fail with `500 not allowed`), plus `read` for the data. Do not give `write`, `sensitive`, `policy` or `test`.
+
+```
+/user/group/add name=dashboards-ro policy=read,api,rest-api
+/user/add name=mikroarm5 group=dashboards-ro password=<router-api-password> address=172.17.0.0/24
+```
+
+`address=` on the user rejects logins from anywhere but the container subnet (such requests get `401`). Use these credentials as `ROUTER_USER` / `ROUTER_PASSWORD`.
+
+## 3. Web service for REST, restricted to the container subnet
+
+REST is served by the `www` (HTTP) or `www-ssl` (HTTPS) service. In RouterOS 7.25 the property is `available-from` (the old `address=` is a deprecated alias).
+
+```
+/ip/service/set www disabled=no available-from=172.17.0.0/24
+/ip/service/print where name~"www"
+```
+
+Notes:
+
+- With `available-from=172.17.0.0/24`, LAN clients and WebFig on port 80 are no longer reachable on `www`; use `www-ssl`/Winbox/SSH for management. If you need WebFig on HTTP too, run `www` on a different port for REST (`/ip/service/set www port=8081`) and set `ROUTER_ADDRESS=172.17.0.1:8081`, or move management to `www-ssl`.
+- REST over plain HTTP exposes credentials to anyone who can sniff that segment. Here the traffic stays on the internal bridge between the router and the container, but for a stricter setup use HTTPS: set up a certificate on `www-ssl`, `/ip/service/set www-ssl disabled=no available-from=172.17.0.0/24 certificate=<cert>`, and run the container with `ROUTER_ADDRESS=172.17.0.1`, `ROUTER_SCHEME=https`, and `ROUTER_INSECURE_TLS=true` if the certificate is self-signed.
+- `/ip/service/webserver` has `rest-plain` and `rest-secure` switches; if requests get `403 Forbidden`, check `/ip/service/webserver/print` and make sure REST is enabled for the protocol you use.
+- The router firewall must allow the container subnet to reach the router itself (input chain). The default hEX S config allows input only from the LAN list; if requests time out, add an accept rule for `172.17.0.0/24` before the final drop:
+
+  ```
+  /ip/firewall/filter/add chain=input action=accept src-address=172.17.0.0/24 dst-port=80 protocol=tcp comment="mikroarm5-dashboards REST" place-before=0
+  ```
+
+  Adjust `place-before` so the rule lands above any drop rule (`/ip/firewall/filter/print`).
+
+## 4. Networking
+
+```
+/interface/veth/add name=veth-dash address=172.17.0.2/24 gateway=172.17.0.1
+/interface/bridge/add name=containers
+/ip/address/add address=172.17.0.1/24 interface=containers
+/interface/bridge/port/add bridge=containers interface=veth-dash
+```
+
+The container only talks to the router (REST) and to your browser, so no internet access and no masquerade rule are needed. (If you later want the container to reach the internet, add `/ip/firewall/nat/add chain=srcnat action=masquerade src-address=172.17.0.0/24`.)
+
+Expose the dashboard on the LAN with a dst-nat (alternatively browse straight to `http://172.17.0.2:8080` from a host that can route to the container subnet):
+
+```
+/ip/firewall/nat/add chain=dstnat action=dst-nat protocol=tcp dst-port=8080 in-interface-list=LAN to-addresses=172.17.0.2 to-ports=8080 comment="mikroarm5-dashboards"
+/ip/firewall/filter/add chain=forward action=accept protocol=tcp dst-address=172.17.0.2 dst-port=8080 in-interface-list=LAN comment="mikroarm5-dashboards" place-before=0
+```
+
+Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat` rules if needed. The dashboard is then at `http://192.168.88.1:8080`. Do not expose it on the WAN: there is no login rate limiting.
+
+## 5. Mounts and environment
+
+```
+/container/mounts/add list=MOUNT_DASH src=disk1/mikroarm5-data dst=/data
+/container/envs/add list=ENV_DASH key=DASHBOARD_USER value=<dashboard-user>
+/container/envs/add list=ENV_DASH key=DASHBOARD_PASSWORD value=<dashboard-password>
+/container/envs/add list=ENV_DASH key=ROUTER_USER value=mikroarm5
+/container/envs/add list=ENV_DASH key=ROUTER_PASSWORD value=<router-api-password>
+/container/envs/add list=ENV_DASH key=ROUTER_ADDRESS value=172.17.0.1
+/container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
+```
+
+Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+
+## 6. Upload and create the container
+
+Upload the tar: Winbox "Files" (drag and drop), or from your computer:
+
+```
+scp dist/mikroarm5-dashboards-armv5.tar admin@192.168.88.1:/mikroarm5-dashboards-armv5.tar
+```
+
+(use `disk1/...` as the destination if you want it on the USB disk). Then:
+
+```
+/container/add file=mikroarm5-dashboards-armv5.tar name=dashboards interface=veth-dash root-dir=disk1/containers/dashboards mountlists=MOUNT_DASH envlists=ENV_DASH hostname=dashboards logging=yes start-on-boot=yes
+/container/print
+```
+
+Wait until `status` changes from `extracting` to `stopped`, then start it:
+
+```
+/container/start dashboards
+```
+
+If `/container/add` complains about unknown parameters, run `/container/add ?` (or tab-complete) on your router; RouterOS 7.2x moved to list-based `mountlists=`/`envlists=` and older docs show `mounts=`/`envlist=`.
+
+## 7. Verify
+
+```
+/container/print
+/log/print where topics~"container"
+```
+
+Logs are JSON; a healthy start shows `"msg":"starting"` and no errors. Then open `http://192.168.88.1:8080` (or `http://172.17.0.2:8080`), log in with the dashboard credentials. The status pill should be live, not "stale". Reference screenshot: `docs/proof/screenshots/real/home.png`. Check from the router:
+
+```
+/tool/fetch url="http://172.17.0.2:8080/healthz" output=user
+```
+
+## 8. Upgrade
+
+State lives in the mount, so it survives:
+
+```
+/container/stop dashboards
+/container/remove dashboards
+/file/remove mikroarm5-dashboards-armv5.tar
+```
+
+Upload the new tar, then repeat the `/container/add ...` and `/container/start` from step 6 with the same mount and env lists. (The app saves `state.json` on stop.) Optionally clean the old `root-dir` if it is not removed automatically.
+
+## 9. Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `/container/add file=...` fails or the image never reaches `stopped` | Check free space (`/system/resource/print`, `/disk/print`). Re-upload the file and make sure the full size transferred. Try the fallback `mikroarm5-dashboards-armv5-oci.tar`. Confirm the container package is installed and device-mode `container=yes` is active. |
+| "not enough space" or extraction is slow | Use a USB disk for `root-dir`; remove old tars and unused containers. |
+| Container stuck/stops immediately | `/log/print where topics~"container"`. A missing required env var prints `invalid configuration` and exits 1. |
+| Dashboard loads but the "stale" pill shows | The REST call fails; `lastError` in `/api/dashboard` says why. `401`/`403`: wrong `ROUTER_USER`/`ROUTER_PASSWORD`, group lacks `read,api,rest-api`, or the user's `address` does not include `172.17.0.2`. Timeout/refused: `www` disabled, wrong `ROUTER_ADDRESS`/port, `available-from` not covering `172.17.0.0/24`, firewall input rule missing. `403 Forbidden` page: REST disabled for plain HTTP in `/ip/service/webserver`. |
+| Cannot reach the dashboard from the LAN | dst-nat and forward accept rules, rule order, `/ip/firewall/connection/print`, container running (`/container/print`). |
+| 30-day totals roll over at the wrong hour | `TZ` not set (defaults to UTC). |
+| WAN section missing | Set the WAN interface names in Settings; the section is hidden when the list is empty. Unknown names are flagged in Settings. |
+| Settings/history lost after upgrade | The mount was not reused or `DATA_DIR` was changed; the state file is `/data/state.json`. |
+
+## Sources (MikroTik documentation, checked 2026-12-11)
+
+- Container guide: https://manual.mikrotik.com/docs/containers/ (also https://help.mikrotik.com/docs/spaces/ROS/pages/84901929/Container, which now redirects to manual.mikrotik.com)
+- `/container` CLI reference: https://manual.mikrotik.com/docs/cli-reference/container/
+- REST API: https://manual.mikrotik.com/docs/developer-guides/rest-api/
+- `/ip/service` reference: https://manual.mikrotik.com/docs/cli-reference/ip/service/
+- `/user/group` reference: https://manual.mikrotik.com/docs/cli-reference/user/group/
+
+Items not found in those pages and taken from general RouterOS knowledge (verify on the router with `?` / tab completion): the firewall filter rule examples, the `/tool/fetch` check, and `/disk/print`.

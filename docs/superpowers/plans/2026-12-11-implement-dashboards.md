@@ -221,14 +221,14 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 - [x] Check the device facts via `/rest/system/resource` (done 2026-12-11: `architecture-name=arm`, `cpu-count=2`, board `hEX S`, RouterOS `7.25.3`, 512 MB RAM, 128 MB disk)
 - [x] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
 - [x] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
-- [ ] Hand the user `dist/mikroarm5-dashboards-armv5.tar` and `docs/DEPLOYMENT.md`. The user deploys on the hEX S.
+- [x] Hand the user `dist/mikroarm5-dashboards-armv5.tar` and `docs/DEPLOYMENT.md`. The user deploys on the hEX S.
 
 ### Task 11: Documentation
 
 **Files:** `docs/IMPLEMENTATION.md` (architecture, packages, data flow, API contracts, persistence, rate math, config table), `docs/DEPLOYMENT.md` (RouterOS v7 container setup: enable container mode, veth/bridge/NAT, mounts, envs, `/container add file=...tar`, creating the read-only `mikroarm5` user with `api,read,rest-api` policy and enabling the `www` service restricted to the container subnet, upgrades), `README.md` (quick start). Update `docs/PROGRESS.md` to "done".
 
-- [ ] Check every documented RouterOS command against the current (2026) MikroTik docs
-- [ ] 💾 Commit `docs: implementation and deployment guides`
+- [x] Check every documented RouterOS command against the current (2026) MikroTik docs
+- [x] 💾 Commit `docs: implementation and deployment guides`
 - [ ] Final: run `go test ./... -race`, `go vet ./...` and the smoke test; request a code review (superpowers:requesting-code-review); hand off without pushing.
 
 ## Resolved decisions (user review 2026-12-11)
