@@ -1,0 +1,2 @@
+{"time":"2026-12-11T20:07:56.101832258Z","level":"INFO","msg":"starting","version":"ccfbd44-dirty","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:<redacted> RouterPassword:*** RouterAddress:12.0.10.1 RouterScheme:http RouterInsecureTLS:false ListenAddr::8080 DataDir:/data PollInterval:5s PersistInterval:1m0s}"}
+{"time":"2026-12-11T20:10:38.797120917Z","level":"INFO","msg":"shutting down"}

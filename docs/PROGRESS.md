@@ -3,8 +3,8 @@
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 
 ## Current
-- Task: 10 – Real-router verification
-- Next step: capture real RouterOS responses, run armv5 image against 12.0.10.1
+- Task: 11 – Documentation
+- Next step: write docs/IMPLEMENTATION.md, docs/DEPLOYMENT.md, README quick start; then final review
 - Blockers: none
 
 ## Log
@@ -19,3 +19,5 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 | 2026-12-11 | 7 – HTTP server, API, pages, main wiring | a717de4, 0e4c76b, see git log | JSON API, pages, embedded assets, main + fakerouteros; manual check OK |
 | 2026-12-11 | 8 – UI styling | ef1173f, 93bc6a0, cef3f19, f021c89, 67fd189 | dark theme, SVG gauges/chart/bars, styled table + settings; app.css 12.2KB, app.js 13.8KB; screenshots in docs/proof/screenshots |
 | 2026-12-11 | 9 – Dockerfile + smoke test | 65bc58b | scratch armv5 image 10.0MB, tar 3.9MB, smoke passes under QEMU; archive is hybrid docker/OCI format |
+| 2026-12-11 | 9b – RouterOS archive format | 65c57dd | build-image.sh converts the buildx output to the classic docker-save layout (scripts/to-classic-archive.py); verified with docker load + run |
+| 2026-12-11 | 10 – Real-router verification | (this commit) | armv5 image (QEMU) against 12.0.10.1: real data on all pages, screenshots in docs/proof/screenshots/real, API in docs/proof/api/real; embedded tzdata so TZ env works in scratch |

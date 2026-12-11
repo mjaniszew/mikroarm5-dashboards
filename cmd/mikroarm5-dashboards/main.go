@@ -13,6 +13,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	// Embedded zoneinfo: the scratch image has no /usr/share/zoneinfo, and the
+	// TZ env var decides when daily traffic buckets roll over.
+	_ "time/tzdata"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/auth"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/config"

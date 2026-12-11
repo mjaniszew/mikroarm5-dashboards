@@ -1,0 +1,112 @@
+[
+    {
+        "name": "ether2_pihole",
+        "type": "ether",
+        "running": true,
+        "physical": true,
+        "rxBps": 0,
+        "txBps": 2775.51346864349,
+        "rx30d": 0,
+        "tx30d": 65674
+    },
+    {
+        "name": "ether3_ap",
+        "type": "ether",
+        "running": true,
+        "physical": true,
+        "rxBps": 49371.223462375674,
+        "txBps": 1967019.3380365623,
+        "rx30d": 575907,
+        "tx30d": 33037420
+    },
+    {
+        "name": "ether4_sw_biuro",
+        "type": "ether",
+        "running": true,
+        "physical": true,
+        "rxBps": 2367720.7128466927,
+        "txBps": 61286.597058043204,
+        "rx30d": 3534683,
+        "tx30d": 22112066
+    },
+    {
+        "name": "ether5_sw_salon",
+        "type": "ether",
+        "running": true,
+        "physical": true,
+        "rxBps": 306.7925077602476,
+        "txBps": 2542.223332534135,
+        "rx30d": 10016,
+        "tx30d": 71605
+    },
+    {
+        "name": "lan_bridge",
+        "type": "bridge",
+        "running": true,
+        "physical": false,
+        "rxBps": 2408105.4724359247,
+        "txBps": 2022170.0849394007,
+        "rx30d": 4056948,
+        "tx30d": 55000624
+    },
+    {
+        "name": "lo",
+        "type": "loopback",
+        "running": true,
+        "physical": false,
+        "rxBps": 0,
+        "txBps": 0,
+        "rx30d": 0,
+        "tx30d": 0
+    },
+    {
+        "name": "lte1",
+        "type": "lte",
+        "running": true,
+        "physical": true,
+        "rxBps": 134.22172214510832,
+        "txBps": 134.22172214510832,
+        "rx30d": 7445,
+        "tx30d": 4384
+    },
+    {
+        "name": "sfp1",
+        "type": "ether",
+        "running": false,
+        "physical": true,
+        "rxBps": 0,
+        "txBps": 0,
+        "rx30d": 0,
+        "tx30d": 0
+    },
+    {
+        "name": "vlan10",
+        "type": "vlan",
+        "running": true,
+        "physical": false,
+        "rxBps": 2354282.561855736,
+        "txBps": 55280.17499204961,
+        "rx30d": 3477802,
+        "tx30d": 21940701
+    },
+    {
+        "name": "vlan20",
+        "type": "vlan",
+        "running": true,
+        "physical": false,
+        "rxBps": 118.24294569926208,
+        "txBps": 789.3515564248037,
+        "rx30d": 3471,
+        "tx30d": 16528
+    },
+    {
+        "name": "wan_eth1",
+        "type": "ether",
+        "running": true,
+        "physical": true,
+        "rxBps": 1998016.5664638595,
+        "txBps": 2398259.350389994,
+        "rx30d": 54500016,
+        "tx30d": 3940926
+    }
+]

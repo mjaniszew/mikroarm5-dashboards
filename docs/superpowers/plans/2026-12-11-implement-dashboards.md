@@ -219,8 +219,8 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 ### Task 10: Real-router verification (temporary REST user from the session, passed via `ROUTER_USER`/`ROUTER_PASSWORD`)
 
 - [x] Check the device facts via `/rest/system/resource` (done 2026-12-11: `architecture-name=arm`, `cpu-count=2`, board `hEX S`, RouterOS `7.25.3`, 512 MB RAM, 128 MB disk)
-- [ ] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
-- [ ] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
+- [x] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
+- [x] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
 - [ ] Hand the user `dist/mikroarm5-dashboards-armv5.tar` and `docs/DEPLOYMENT.md`. The user deploys on the hEX S.
 
 ### Task 11: Documentation
