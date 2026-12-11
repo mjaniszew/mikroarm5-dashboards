@@ -111,6 +111,8 @@ func TestHealthSelection(t *testing.T) {
 		{"cpu preferred", `[{"name":"temperature","value":"40"},{"name":"cpu-temperature","value":"50"}]`, ptr(50)},
 		{"temperature over other", `[{"name":"board-temperature1","value":"60"},{"name":"temperature","value":"41.5"}]`, ptr(41.5)},
 		{"first containing", `[{"name":"voltage","value":"1"},{"name":"board-temperature1","value":"60"},{"name":"board-temperature2","value":"70"}]`, ptr(60)},
+		{"skips unparseable", `[{"name":"cpu-temperature","value":"N/A"},{"name":"temperature","value":"41"}]`, ptr(41)},
+		{"only unparseable", `[{"name":"cpu-temperature","value":"N/A"}]`, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,6 +242,21 @@ func TestBadResponses(t *testing.T) {
 	}
 	if _, err := c.Health(context.Background()); err == nil {
 		t.Error("non-JSON health should fail")
+	}
+}
+
+func TestInterfacesRequestsProplist(t *testing.T) {
+	var q string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.RawQuery
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	if _, err := New(srv.URL+"/rest", "u", "p", false).Interfaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if q != ".proplist=name,type,running,disabled,rx-byte,tx-byte" {
+		t.Errorf("query %q", q)
 	}
 }
 

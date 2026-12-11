@@ -111,29 +111,25 @@ func (c *HTTPClient) Health(ctx context.Context) (Health, error) {
 	if err := c.get(ctx, "/system/health", &entries); err != nil {
 		return Health{}, err
 	}
-	pick := func(match func(name string) bool) (*float64, error) {
+	pick := func(match func(name string) bool) *float64 {
 		for _, e := range entries {
 			if !match(e["name"]) {
 				continue
 			}
 			v, err := strconv.ParseFloat(e["value"], 64)
 			if err != nil {
-				return nil, fmt.Errorf("routeros: health %q: %w", e["name"], err)
+				continue // unparseable (e.g. "N/A"): try the next entry
 			}
-			return &v, nil
+			return &v
 		}
-		return nil, nil
+		return nil
 	}
 	for _, match := range []func(string) bool{
 		func(n string) bool { return n == "cpu-temperature" },
 		func(n string) bool { return n == "temperature" },
 		func(n string) bool { return strings.Contains(n, "temperature") },
 	} {
-		t, err := pick(match)
-		if err != nil {
-			return Health{}, err
-		}
-		if t != nil {
+		if t := pick(match); t != nil {
 			return Health{TemperatureC: t}, nil
 		}
 	}
@@ -143,7 +139,7 @@ func (c *HTTPClient) Health(ctx context.Context) (Health, error) {
 // Interfaces implements Client.
 func (c *HTTPClient) Interfaces(ctx context.Context) ([]Interface, error) {
 	var list []map[string]string
-	if err := c.get(ctx, "/interface", &list); err != nil {
+	if err := c.get(ctx, "/interface?.proplist=name,type,running,disabled,rx-byte,tx-byte", &list); err != nil {
 		return nil, err
 	}
 	out := make([]Interface, 0, len(list))
