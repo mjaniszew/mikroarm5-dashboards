@@ -41,7 +41,7 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | no | Returns `ok`; used by the smoke test. |
-| `GET /login`, `POST /login`, logout | no | Login form and session handling. |
+| `GET /login`, `POST /login`, `POST /logout`, `GET /static/*` | no | Login form, session handling, embedded assets. |
 | `GET /`, `/network`, `/settings` | yes | HTML pages. |
 | `GET /api/dashboard` | yes | Dashboard snapshot. |
 | `GET /api/interfaces` | yes | Interface table. |
@@ -151,7 +151,7 @@ Invalid configuration prints all errors and exits with code 1.
 - No login rate limiting or lockout; one shared dashboard account. Expose only on the LAN.
 - Sessions are in memory and lost on restart.
 - REST traffic to the router is plain HTTP by default (inside the router, but unencrypted). Use `www-ssl` with `ROUTER_SCHEME=https` (and `ROUTER_INSECURE_TLS=true` for a self-signed certificate) for a stronger setup.
-- Rates are averages between polls; the history chart shown in the UI is in-browser only and not persisted.
+- Rates are averages between polls; the dashboard traffic chart is built in the browser from polled values and is not persisted.
 - Up to `PERSIST_INTERVAL` of bucket data is lost on abrupt power loss.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.
 - Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, login throttling, optional read-only mode without persisted settings.
