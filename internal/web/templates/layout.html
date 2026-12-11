@@ -1,3 +1,8 @@
+{{define "icon-home"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{end}}
+{{define "icon-network"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 16.5h.01M11 16.5h.01M15 16.5h2M12 13V9M8 9a4 4 0 0 1 8 0M5 6.5a8 8 0 0 1 14 0"/></svg>{{end}}
+{{define "icon-settings"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>{{end}}
+{{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" class="logo-ring"/><path d="M9 22V11l7 7 7-7v11" class="logo-m"/></svg>{{end}}
+{{define "wordmark"}}<span class="wordmark">MikroArm5<b>Dash</b></span>{{end}}
 {{define "layout"}}<!doctype html>
 <html lang="en">
 <head>
@@ -9,19 +14,22 @@
 <body data-page="{{.Active}}">
 <div class="app">
 <aside class="sidebar">
-<div class="brand">MikroArm5 Dash</div>
-<nav class="menu">
-<a href="/"{{if eq .Active "home"}} class="active" aria-current="page"{{end}}>Dashboard</a>
-<a href="/network"{{if eq .Active "network"}} class="active" aria-current="page"{{end}}>Network</a>
-<a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>Settings</a>
+<div class="side-logo">{{template "logo"}}</div>
+<nav class="menu" aria-label="Main">
+<a href="/"{{if eq .Active "home"}} class="active" aria-current="page"{{end}}>{{template "icon-home"}}<span class="sr">Dashboard</span></a>
+<a href="/network"{{if eq .Active "network"}} class="active" aria-current="page"{{end}}>{{template "icon-network"}}<span class="sr">Network</span></a>
+<a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>{{template "icon-settings"}}<span class="sr">Settings</span></a>
 </nav>
-<form class="logout" method="post" action="/logout"><button type="submit">Log out</button></form>
+<form class="logout" method="post" action="/logout"><button type="submit" title="Log out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span class="sr">Log out</span></button></form>
 </aside>
 <div class="main">
 <header class="topbar">
-<span class="app-name">MikroArm5 Dash</span>
-<h1 class="page-title">{{.Title}}</h1>
-<span class="identity" id="identity">{{.Identity}}</span>
+{{template "wordmark"}}
+<span class="sep"></span>
+<h1 class="page-title">{{if eq .Active "home"}}{{template "icon-home"}}{{else if eq .Active "network"}}{{template "icon-network"}}{{else}}{{template "icon-settings"}}{{end}}{{.Title}}</h1>
+<span class="spacer"></span>
+<span class="clock mono" id="clock">--:--:--</span>
+<span class="router-pill" id="router-pill"><i class="dot" id="router-dot"></i><span id="identity">{{.Identity}}</span></span>
 </header>
 <main class="content">
 {{template "content" .}}
