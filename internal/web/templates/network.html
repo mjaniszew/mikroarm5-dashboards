@@ -1,8 +1,12 @@
 {{define "content"}}
 <div class="card">
+<div class="card-head"><h2>Interfaces</h2><span class="spacer"></span><span class="muted mono" id="iface-count"></span></div>
+<div class="table-wrap">
 <table id="ifaces" class="table">
-<thead><tr><th>Name</th><th>Type</th><th>RX speed</th><th>TX speed</th><th>Downloaded (30d)</th><th>Uploaded (30d)</th></tr></thead>
+<thead><tr><th>Name</th><th>Type</th><th class="num">RX speed</th><th class="num">TX speed</th><th class="num">Downloaded (30d)</th><th class="num">Uploaded (30d)</th></tr></thead>
 <tbody></tbody>
+<tfoot></tfoot>
 </table>
+</div>
 </div>
 {{end}}

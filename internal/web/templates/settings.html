@@ -1,10 +1,15 @@
 {{define "content"}}
-<div class="card">
+<div class="card settings">
+<div class="card-head"><h2>WAN interfaces</h2></div>
 <form id="settings-form" class="form">
-<label for="wan-input">WAN interfaces (comma separated)</label>
-<input type="text" id="wan-input" name="wanInterfaces" value="{{.WAN}}" autocomplete="off">
-<button type="submit" id="save-btn">Save</button>
-<div id="settings-msg" class="msg" role="status"></div>
+<label for="wan-input">WAN interfaces</label>
+<p class="help">Comma separated interface names as defined on the router, e.g. <code>ether1, lte1</code>. Leave empty to hide WAN traffic on the dashboard.</p>
+<div class="form-row">
+<input type="text" id="wan-input" name="wanInterfaces" value="{{.WAN}}" autocomplete="off" spellcheck="false" placeholder="ether1, lte1">
+<button type="submit" id="save-btn" class="btn">Save</button>
+</div>
+<div id="settings-msg" class="msg" role="status" hidden></div>
+<div id="settings-warn" class="msg warn" role="alert" hidden></div>
 </form>
 </div>
 {{end}}
