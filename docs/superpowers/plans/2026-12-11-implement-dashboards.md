@@ -202,9 +202,9 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 - JS polls `/api/dashboard` or `/api/interfaces` every 5s. No external fonts or CDN; system monospace stack.
 - Check: `go test ./...` still passes. Run the app against the fake router, take headless-Chrome screenshots of all 4 pages at 1440×900 into `docs/proof/screenshots/`, and compare them side by side with `dashboard.png`.
 
-- [ ] Layout + login styling. 💾 Commit
-- [ ] Home dashboard gauges + traffic chart. 💾 Commit
-- [ ] Network + settings styling, screenshots. 💾 Commit `feat(ui): dashboard styling + screenshots`
+- [x] Layout + login styling. 💾 Commit
+- [x] Home dashboard gauges + traffic chart. 💾 Commit
+- [x] Network + settings styling, screenshots. 💾 Commit `feat(ui): dashboard styling + screenshots`
 
 ## Chunk 4: Container, real router, docs
 

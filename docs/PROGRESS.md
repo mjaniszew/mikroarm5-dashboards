@@ -3,8 +3,8 @@
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 
 ## Current
-- Task: 8 – UI styling
-- Next step: dark theme CSS and polish for app.css/templates
+- Task: 9 – Dockerfile + Docker tests
+- Next step: write scripts/docker-smoke.sh (expect FAIL), then Dockerfile + build-image.sh
 - Blockers: none
 
 ## Log
@@ -17,3 +17,4 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 | 2026-12-11 | 5 – Stats state + collector | e7a4dcf, c28c5d0 | state, collector, rates, WAN, 30-day totals; race-clean |
 | 2026-12-11 | 6 – Auth | 9bd44bd | in-memory sessions, constant-time creds, middleware |
 | 2026-12-11 | 7 – HTTP server, API, pages, main wiring | a717de4, 0e4c76b, see git log | JSON API, pages, embedded assets, main + fakerouteros; manual check OK |
+| 2026-12-11 | 8 – UI styling | ef1173f, 93bc6a0, cef3f19, f021c89, 67fd189 | dark theme, SVG gauges/chart/bars, styled table + settings; app.css 12.2KB, app.js 13.8KB; screenshots in docs/proof/screenshots |
