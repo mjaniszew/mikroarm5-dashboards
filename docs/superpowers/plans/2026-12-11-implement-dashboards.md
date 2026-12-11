@@ -23,7 +23,7 @@
 | Topic | Decision |
 |---|---|
 | Router access | REST API over HTTP (`/rest`). Port 80 is open on 12.0.10.1, while 443/8728/8729 are closed. Scheme is configurable, so HTTPS also works. |
-| Router credentials | `ROUTER_USER` (default `mikroarm5`, a read-only user), `ROUTER_PASSWORD` |
+| Router credentials | `ROUTER_USER` and `ROUTER_PASSWORD` are both **required** env vars with no defaults baked into code or image. The user has provided a temporary REST user for development and testing (credentials given in the session; deleted later). They are passed only as env vars on the command line or `docker run -e`, and never committed to the repo or written to `.env` files. |
 | App login | `DASHBOARD_USER`, `DASHBOARD_PASSWORD`. Sessions live in memory with a random token in an HttpOnly, SameSite=Strict cookie, compared in constant time. |
 | Other env | `ROUTER_ADDRESS` (default `12.0.10.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
 | Rates | Built from `rx-byte`/`tx-byte` deltas between polls, which takes one `/rest/interface` call per poll. A counter reset (new < old) counts the new value as the delta. |
@@ -83,8 +83,8 @@ docs/proof/                              # screenshots + logged API responses
 **Files:** `internal/config/config.go`, `internal/config/config_test.go`
 
 Tests first (table-driven, using `t.Setenv`):
-- defaults apply when only the required vars are set (`DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_PASSWORD`)
-- a missing `DASHBOARD_USER` or `DASHBOARD_PASSWORD` returns an error that names the variable
+- defaults apply when only the required vars are set (`DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER`, `ROUTER_PASSWORD`)
+- a missing `DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER` or `ROUTER_PASSWORD` returns an error that names the variable
 - `POLL_INTERVAL=abc` returns an error, and `POLL_INTERVAL=2s` parses
 - `ROUTER_SCHEME=ftp` returns an error
 - `BaseURL()` returns `http://12.0.10.1/rest`
@@ -216,9 +216,9 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 - [ ] Write the `Dockerfile` (as in Key decisions) and `build-image.sh` (`docker buildx build --platform linux/arm/v5 --output type=docker,dest=dist/mikroarm5-dashboards-armv5.tar .`). Check the image size is under 15MB.
 - [ ] Run the smoke test and confirm PASS. 💾 Commit `build: armv5 docker image + smoke test`
 
-### Task 10: Real-router verification (needs `ROUTER_PASSWORD` from user)
+### Task 10: Real-router verification (temporary REST user from the session, passed via `ROUTER_USER`/`ROUTER_PASSWORD`)
 
-- [ ] Check the device facts via `/rest/system/resource` (`architecture-name`, version) and record them. If `architecture-name` isn't ARM 32-bit, stop and tell the user before going any further.
+- [x] Check the device facts via `/rest/system/resource` (done 2026-12-11: `architecture-name=arm`, `cpu-count=2`, board `hEX S`, RouterOS `7.25.3`, 512 MB RAM, 128 MB disk)
 - [ ] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
 - [ ] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
 - [ ] Deploy on the hEX S (container package, veth, mount `/data`, envs). The user does this by following `docs/DEPLOYMENT.md`, or I do it if given admin access. Afterwards, confirm the UI is reachable and `state.json` is written to the router disk after 10 min. 💾 Commit the proof.
@@ -235,5 +235,5 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
 1. **Total RX:** use physical interfaces only (recommended, avoids double counting) or literally every interface?
 2. **Screenshot widgets** outside the spec (connections, top talkers, WireGuard, latency): leave them out (recommended) or add some?
-3. **Router password / deployment:** will you give me `ROUTER_PASSWORD` (and possibly admin access for deploying), or will you deploy yourself using `docs/DEPLOYMENT.md`?
-4. **Architecture:** the E60iUGS (hEX S 2025 refresh) is ARM 32-bit. An armv5 (`GOARM=5`) binary runs on any 32-bit ARM, so it's safe either way. I'll confirm with `architecture-name` in Task 10.
+3. **Deployment:** the REST credentials are resolved (temporary user). Will you deploy onto the hEX S yourself using `docs/DEPLOYMENT.md`, or give me admin access?
+4. ~~Architecture~~ resolved: the router reports `architecture-name=arm`, so the `GOARM=5` build is compatible.
