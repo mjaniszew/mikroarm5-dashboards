@@ -212,9 +212,9 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
 **Files:** `Dockerfile`, `cmd/fakerouteros/main.go`, `scripts/build-image.sh`, `scripts/docker-smoke.sh`
 
-- [ ] Write `scripts/docker-smoke.sh` first. It builds the image, starts fakerouteros on a docker network, and runs the app image with `--platform linux/arm/v5`, `-v` for a temp data dir and short `PERSIST_INTERVAL=20s`. It asserts: `/healthz` returns 200; login works; `/api/dashboard` has non-zero rates after 2 polls; `POST /api/settings` works; `state.json` shows up in the volume within 20s and survives a container restart (settings still there). Responses are logged to `docs/proof/api/*.json`. Run it and confirm FAIL (no Dockerfile).
-- [ ] Write the `Dockerfile` (as in Key decisions) and `build-image.sh` (`docker buildx build --platform linux/arm/v5 --output type=docker,dest=dist/mikroarm5-dashboards-armv5.tar .`). Check the image size is under 15MB.
-- [ ] Run the smoke test and confirm PASS. 💾 Commit `build: armv5 docker image + smoke test`
+- [x] Write `scripts/docker-smoke.sh` first. It builds the image, starts fakerouteros on a docker network, and runs the app image with `--platform linux/arm/v5`, `-v` for a temp data dir and short `PERSIST_INTERVAL=20s`. It asserts: `/healthz` returns 200; login works; `/api/dashboard` has non-zero rates after 2 polls; `POST /api/settings` works; `state.json` shows up in the volume within 20s and survives a container restart (settings still there). Responses are logged to `docs/proof/api/*.json`. Run it and confirm FAIL (no Dockerfile).
+- [x] Write the `Dockerfile` (as in Key decisions) and `build-image.sh` (`docker buildx build --platform linux/arm/v5 --output type=docker,dest=dist/mikroarm5-dashboards-armv5.tar .`). Check the image size is under 15MB.
+- [x] Run the smoke test and confirm PASS. 💾 Commit `build: armv5 docker image + smoke test`
 
 ### Task 10: Real-router verification (temporary REST user from the session, passed via `ROUTER_USER`/`ROUTER_PASSWORD`)
 
