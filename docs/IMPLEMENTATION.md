@@ -97,11 +97,15 @@ Names are split on commas, trimmed and de-duplicated. Unknown names are kept and
   "version": 1,
   "settings": {"wanInterfaces": ["wan_eth1"]},
   "daily": {"ether3_ap": {"2026-12-10": {"rx": 123, "tx": 456}, "2026-12-11": {"rx": 1, "tx": 2}}},
-  "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}}
+  "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}},
+  "lastUptimeSeconds": 6418,
+  "countersAt": "2026-12-11T12:00:00Z"
 }
 ```
 
-Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory.
+Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection.
+
+Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsyncs it, renames it over `state.json` and fsyncs the directory. Saves are serialised by a mutex in storage and in the collector (`PersistNow` is called from the collector goroutine and from `POST /api/settings`). If `state.json` is corrupt at startup it is renamed to `state.json.corrupt-<unix>` and the app starts with fresh state.
 
 ## Rate math and 30-day buckets
 
@@ -112,7 +116,10 @@ Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT,
 - Deltas are added to the daily bucket keyed `YYYY-MM-DD` in the process-local timezone (`TZ`). The day rolls over at local midnight, so set `TZ` (for example `Europe/Warsaw`); the default is UTC in the scratch image.
 - Buckets older than 30 days (today plus the 29 previous days) are pruned on each poll. `rx30d`/`tx30d` are sums of the remaining buckets. History of an interface that disappeared stays until it ages out.
 - `totalRxBps` sums only physical interfaces (types `ether`, `wlan`, `wifi`, `lte`), so VLANs, bridges, tunnels and veths do not double count. WAN rx/tx sums the interfaces named in the WAN list (any type).
-- A failed poll keeps the previous snapshot, sets `stale` and `lastError`, and does not touch counters or buckets.
+- Reboot detection: if the router uptime drops below the previous poll's uptime, or, on the first poll after an app restart, is shorter than the time since the persisted counters were recorded (`countersAt`, 5s tolerance), the router rebooted and counters restarted, so the raw current values are the deltas (even if they already exceed the old counters).
+- Counters of interfaces absent from a poll are dropped from `lastCounters`; if the interface returns it is baseline-only. Its daily history stays until it ages out.
+- `/system/health` and `/system/identity` failures are non-fatal: the poll still succeeds (temperature is nil, identity keeps its last value). Unparseable health entries are skipped. Identity is fetched on the first poll and then every 12th poll; `/interface` is requested with `.proplist` to reduce router load.
+- A failed poll (resource or interfaces) keeps the previous snapshot, sets `stale` and `lastError`, and does not touch counters or buckets.
 
 ## Configuration
 
@@ -148,10 +155,11 @@ Invalid configuration prints all errors and exits with code 1.
 
 ## Known limitations and future work
 
-- No login rate limiting or lockout; one shared dashboard account. Expose only on the LAN.
+- Login throttling: after 5 failed logins within 15 minutes a client IP gets `429` until the window expires; each failed attempt also costs ~300ms. State is in memory (max 1024 IPs) and keyed by the connection's remote address, so behind a reverse proxy all clients share one IP. One shared dashboard account; expose only on the LAN.
+- Deferred review items M4, M7 and M8 are not implemented.
 - Sessions are in memory and lost on restart.
 - REST traffic to the router is plain HTTP by default (inside the router, but unencrypted). Use `www-ssl` with `ROUTER_SCHEME=https` (and `ROUTER_INSECURE_TLS=true` for a self-signed certificate) for a stronger setup.
 - Rates are averages between polls; the dashboard traffic chart is built in the browser from polled values and is not persisted.
 - Up to `PERSIST_INTERVAL` of bucket data is lost on abrupt power loss.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.
-- Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, login throttling, optional read-only mode without persisted settings.
+- Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, optional read-only mode without persisted settings.

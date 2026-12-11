@@ -28,7 +28,7 @@
 | Other env | `ROUTER_ADDRESS` (default `12.0.10.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
 | Rates | Built from `rx-byte`/`tx-byte` deltas between polls, which takes one `/rest/interface` call per poll. A counter reset (new < old) counts the new value as the delta. |
 | 30-day totals | Per interface, per day buckets (`YYYY-MM-DD` → rx, tx bytes). Buckets older than 30 days are pruned. |
-| "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `sfp`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Confirmed by user.* |
+| "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `lte`; RouterOS reports SFP ports as `ether`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Confirmed by user.* |
 | WAN section | Hidden when the WAN list is empty. Unknown names in the list are ignored and shown as a warning on the Settings page. |
 | Persistence | Atomic JSON write (tmp file + rename) to `$DATA_DIR/state.json`. A corrupt or missing file means starting empty and logging a warning. |
 | Image | Multi-stage build: `golang:1.27-alpine` on `$BUILDPLATFORM` cross-compiles with `GOARCH=arm GOARM=5 CGO_ENABLED=0 -ldflags="-s -w"`, then the binary goes into `FROM scratch` with `VOLUME /data` and `EXPOSE 8080`. It's exported as a docker-archive `.tar` for RouterOS `/container add file=`. |
@@ -229,7 +229,7 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
 - [x] Check every documented RouterOS command against the current (2026) MikroTik docs
 - [x] 💾 Commit `docs: implementation and deployment guides`
-- [ ] Final: run `go test ./... -race`, `go vet ./...` and the smoke test; request a code review (superpowers:requesting-code-review); hand off without pushing.
+- [x] Final: run `go test ./... -race`, `go vet ./...` and the smoke test; request a code review (superpowers:requesting-code-review); hand off without pushing.
 
 ## Resolved decisions (user review 2026-12-11)
 

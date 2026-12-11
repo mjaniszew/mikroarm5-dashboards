@@ -22,3 +22,4 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 | 2026-12-11 | 9b – RouterOS archive format | 65c57dd | build-image.sh converts the buildx output to the classic docker-save layout (scripts/to-classic-archive.py); verified with docker load + run |
 | 2026-12-11 | 10 – Real-router verification | (this commit) | armv5 image (QEMU) against 12.0.10.1: real data on all pages, screenshots in docs/proof/screenshots/real, API in docs/proof/api/real; embedded tzdata so TZ env works in scratch |
 | 2026-12-11 | 11 – Documentation | see git log | IMPLEMENTATION.md, DEPLOYMENT.md (checked against manual.mikrotik.com), README |
+| 2026-12-11 | Review fixes | see git log (`fix(...)` commits) | unique temp + mutex + dir fsync + quarantine, LastCounters cleanup, non-fatal health, login throttling, reboot detection, server timeouts, lighter router polling; race tests and smoke pass |
