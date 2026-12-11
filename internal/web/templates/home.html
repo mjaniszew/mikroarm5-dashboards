@@ -1,18 +1,47 @@
 {{define "content"}}
 <div id="stale-banner" class="banner" hidden>Router data is stale: <span id="stale-msg"></span></div>
-<section class="cards" id="hardware">
-<div class="card"><h2>CPU</h2><div class="value" id="cpu">-</div></div>
-<div class="card"><h2>Memory</h2><div class="value" id="mem">-</div></div>
-<div class="card"><h2>Disk</h2><div class="value" id="disk">-</div></div>
-<div class="card"><h2>Temperature</h2><div class="value" id="temp">-</div></div>
+<section class="row">
+<div class="card traffic" id="network">
+<div class="card-head">
+<h2>Traffic</h2>
+<span class="chip ok" id="wan-chip" hidden><i class="dot"></i><span id="wan">-</span></span>
+<span class="spacer"></span>
+<span class="legend"><i class="dot c-total"></i>RX total <b class="mono c-total" id="total-rx">-</b></span>
+<span class="legend" id="wan-legend" hidden><i class="dot c-rx"></i>WAN RX <b class="mono c-rx" id="wan-rx">-</b></span>
+<span class="legend" id="wan-legend-tx" hidden><i class="dot c-tx"></i>WAN TX <b class="mono c-tx" id="wan-tx">-</b></span>
+</div>
+<div class="chart" id="chart"></div>
+</div>
+<div class="card bars" id="wan-section"{{if not .HasWAN}} hidden{{end}}>
+<div class="bar-col">
+<h3 class="c-rx"><svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M6 14l6 6 6-6"/></svg>Download</h3>
+<span class="bar-pct mono" id="dl-pct">0%</span>
+<div class="bar"><div class="bar-fill rx" id="dl-bar"></div></div>
+<span class="bar-val mono" id="dl-val">-</span>
+</div>
+<div class="bar-col">
+<h3 class="c-tx"><svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M6 10l6-6 6 6"/></svg>Upload</h3>
+<span class="bar-pct mono" id="ul-pct">0%</span>
+<div class="bar"><div class="bar-fill tx" id="ul-bar"></div></div>
+<span class="bar-val mono" id="ul-val">-</span>
+</div>
+</div>
 </section>
-<section class="cards" id="network">
-<div class="card"><h2>Total RX</h2><div class="value" id="total-rx">-</div></div>
+<section class="row">
+<div class="card system" id="hardware">
+<div class="card-head"><h2>System</h2><span class="spacer"></span><h2>Uptime: <span class="mono hl" id="uptime">-</span></h2></div>
+<div class="gauges">
+<div class="gauge" data-kind="cpu"><svg viewBox="0 0 120 120"></svg><div class="g-val"><span class="mono" id="cpu">-</span><small>CPU</small></div><div class="g-sub mono" id="cpu-sub">&nbsp;</div></div>
+<div class="gauge" data-kind="mem"><svg viewBox="0 0 120 120"></svg><div class="g-val"><span class="mono" id="mem">-</span><small>RAM</small></div><div class="g-sub mono" id="mem-sub">&nbsp;</div></div>
+<div class="gauge" data-kind="disk"><svg viewBox="0 0 120 120"></svg><div class="g-val"><span class="mono" id="disk">-</span><small>Storage</small></div><div class="g-sub mono" id="disk-sub">&nbsp;</div></div>
+<div class="temp-tile">
+<small>Temperature</small>
+<span class="temp mono" id="temp">-</span>
+<div class="temp-scale"><div class="temp-fill" id="temp-fill"></div></div>
+<div class="temp-ticks mono"><span>0</span><span>60</span><span>75</span><span>100</span></div>
+</div>
+</div>
+<p class="info mono" id="device-info"></p>
+</div>
 </section>
-<section id="wan-section"{{if not .HasWAN}} hidden{{end}} class="cards">
-<div class="card"><h2>WAN RX</h2><div class="value" id="wan-rx">-</div></div>
-<div class="card"><h2>WAN TX</h2><div class="value" id="wan-tx">-</div></div>
-<div class="card"><h2>WAN interfaces</h2><div class="value small" id="wan">-</div></div>
-</section>
-<p class="meta" id="device-info"></p>
 {{end}}

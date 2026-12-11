@@ -2,101 +2,333 @@
 (function () {
   'use strict';
 
-  function fmtBps(v) {
-    var units = ['bps', 'Kbps', 'Mbps', 'Gbps'];
-    var i = 0;
-    while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
-  }
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var POLL_MS = 5000;
+  var POINTS = 24; // ring buffer size: 24 x 5s = 2 minutes
+  var COLORS = { cpu: '#38bdf8', mem: '#34d399', disk: '#fb923c', total: '#a78bfa', rx: '#38bdf8', tx: '#34d399' };
 
-  function fmtBytes(v) {
-    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  function scale(v, units, base) {
     var i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
+    v = v || 0;
+    while (v >= base && i < units.length - 1) { v /= base; i++; }
+    return [i === 0 ? String(Math.round(v)) : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2), units[i]];
   }
+  function fmtBps(v) { return scale(v, ['bps', 'Kbps', 'Mbps', 'Gbps'], 1000).join(' '); }
+  function fmtBytes(v) { return scale(v, ['B', 'KB', 'MB', 'GB', 'TB'], 1024).join(' '); }
 
   function $(id) { return document.getElementById(id); }
   function setText(id, text) { var el = $(id); if (el) { el.textContent = text; } }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  }
+  function svg(tag, attrs) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) { if (attrs.hasOwnProperty(k)) { e.setAttribute(k, attrs[k]); } }
+    return e;
+  }
+  // number with small muted unit, e.g. 41.0 <small>Mbps</small>
+  function setValUnit(id, v) {
+    var e = $(id);
+    if (!e) { return; }
+    var p = scale(v, ['bps', 'Kbps', 'Mbps', 'Gbps'], 1000);
+    e.textContent = p[0] + ' ';
+    e.appendChild(el('small', '', p[1]));
+  }
 
+  function check(r) {
+    if (r.status === 401) { window.location = '/login'; throw new Error('unauthorized'); }
+    return r;
+  }
   function getJSON(url) {
-    return fetch(url, { credentials: 'same-origin' }).then(function (r) {
-      if (r.status === 401) { window.location = '/login'; throw new Error('unauthorized'); }
+    return fetch(url, { credentials: 'same-origin' }).then(check).then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.json();
     });
   }
+  function poll(url, render) {
+    function tick() { getJSON(url).then(render).catch(function () {}); }
+    tick();
+    setInterval(tick, POLL_MS);
+  }
 
-  function renderDashboard(d) {
-    setText('identity', d.identity);
-    setText('cpu', d.cpu + '% (' + d.cpuCount + ' cores)');
-    setText('mem', d.memory.pct + '% (' + fmtBytes(d.memory.used) + ' / ' + fmtBytes(d.memory.total) + ')');
-    setText('disk', d.disk.pct + '% (' + fmtBytes(d.disk.used) + ' / ' + fmtBytes(d.disk.total) + ')');
-    setText('temp', d.temperatureC === null ? 'n/a' : d.temperatureC.toFixed(0) + ' °C');
-    setText('total-rx', fmtBps(d.totalRxBps));
-    var wan = $('wan-section');
-    if (wan) {
-      if (d.wan) {
-        wan.hidden = false;
-        setText('wan-rx', fmtBps(d.wan.rxBps));
-        setText('wan-tx', fmtBps(d.wan.txBps));
-        var txt = d.wan.interfaces.join(', ');
-        if (d.wan.unknown.length) { txt += ' (unknown: ' + d.wan.unknown.join(', ') + ')'; }
-        setText('wan', txt || '-');
-      } else {
-        wan.hidden = true;
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function hms(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+
+  // ---- 270 degree tick gauge ----
+  var TICKS = 34;
+  function buildGauge(g) {
+    var s = g.querySelector('svg');
+    var ticks = [];
+    for (var i = 0; i < TICKS; i++) {
+      var a = (135 + 270 * i / (TICKS - 1)) * Math.PI / 180;
+      var c = Math.cos(a), n = Math.sin(a);
+      var t = svg('line', {
+        x1: (60 + 41 * c).toFixed(2), y1: (60 + 41 * n).toFixed(2),
+        x2: (60 + 53 * c).toFixed(2), y2: (60 + 53 * n).toFixed(2),
+        stroke: '#1b2740', 'stroke-width': 4, 'stroke-linecap': 'round'
+      });
+      s.appendChild(t);
+      ticks.push(t);
+    }
+    g.ticks = ticks;
+  }
+  function setGauge(kind, pct) {
+    var g = document.querySelector('.gauge[data-kind="' + kind + '"]');
+    if (!g) { return; }
+    if (!g.ticks) { buildGauge(g); }
+    var on = Math.round(Math.max(0, Math.min(100, pct)) / 100 * TICKS);
+    g.ticks.forEach(function (t, i) {
+      var lit = i < on;
+      t.setAttribute('stroke', lit ? COLORS[kind] : '#1b2740');
+      t.setAttribute('opacity', lit ? (0.45 + 0.55 * (i + 1) / Math.max(on, 1)).toFixed(2) : '1');
+    });
+  }
+
+  // ---- traffic chart ----
+  var buf = [];
+  function niceMax(v) {
+    if (v < 1000) { return 1000; }
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var steps = [1, 2, 2.5, 4, 5, 8, 10];
+    for (var i = 0; i < steps.length; i++) { if (steps[i] * p >= v) { return steps[i] * p; } }
+    return 10 * p;
+  }
+  function pathFor(pts) {
+    // smooth curve through points using midpoint quadratic segments
+    var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    for (var i = 1; i < pts.length; i++) {
+      var mx = (pts[i - 1][0] + pts[i][0]) / 2, my = (pts[i - 1][1] + pts[i][1]) / 2;
+      d += 'Q' + pts[i - 1][0].toFixed(1) + ' ' + pts[i - 1][1].toFixed(1) + ' ' + mx.toFixed(1) + ' ' + my.toFixed(1);
+    }
+    var last = pts[pts.length - 1];
+    return d + 'L' + last[0].toFixed(1) + ' ' + last[1].toFixed(1);
+  }
+  function drawChart() {
+    var box = $('chart');
+    if (!box) { return; }
+    var W = box.clientWidth, H = box.clientHeight;
+    if (!W || !H) { return; }
+    var L = 78, R = 8, T = 10, B = 26, iw = W - L - R, ih = H - T - B;
+    var hasWan = buf.some(function (p) { return p.rx !== null; });
+    var max = 0;
+    buf.forEach(function (p) { max = Math.max(max, p.total, p.rx || 0, p.tx || 0); });
+    max = niceMax(max * 1.1);
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
+    var defs = svg('defs', {});
+    [['gt', COLORS.total], ['gr', COLORS.rx], ['gx', COLORS.tx]].forEach(function (g) {
+      var lg = svg('linearGradient', { id: g[0], x1: 0, y1: 0, x2: 0, y2: 1 });
+      lg.appendChild(svg('stop', { offset: '0', 'stop-color': g[1], 'stop-opacity': 0.32 }));
+      lg.appendChild(svg('stop', { offset: '1', 'stop-color': g[1], 'stop-opacity': 0.02 }));
+      defs.appendChild(lg);
+    });
+    s.appendChild(defs);
+    for (var i = 0; i <= 4; i++) {
+      var y = T + ih - ih * i / 4;
+      s.appendChild(svg('line', { x1: L, x2: W - R, y1: y, y2: y, 'class': 'grid' }));
+      var lbl = svg('text', { x: L - 10, y: y + 4, 'text-anchor': 'end' });
+      lbl.textContent = fmtBps(max * i / 4);
+      s.appendChild(lbl);
+    }
+    var step = iw / (POINTS - 1), off = POINTS - buf.length;
+    function X(i) { return L + (i + off) * step; }
+    function Y(v) { return T + ih - ih * Math.min(v, max) / max; }
+    for (var k = POINTS - 1; k >= 0; k -= 6) {
+      var bi = k - off;
+      var x = L + k * step;
+      s.appendChild(svg('line', { x1: x, x2: x, y1: T, y2: T + ih, 'class': 'grid' }));
+      if (bi >= 0) {
+        var tl = svg('text', { x: x, y: H - 6, 'text-anchor': k === POINTS - 1 ? 'end' : 'middle' });
+        tl.textContent = hms(buf[bi].t);
+        s.appendChild(tl);
       }
     }
-    setText('device-info', [d.board, 'RouterOS ' + d.version, 'uptime ' + d.uptime].join(' | '));
+    function series(key, color, grad, width) {
+      if (buf.length < 2) { return; }
+      var pts = buf.map(function (p, i) { return [X(i), Y(p[key] || 0)]; });
+      var line = pathFor(pts);
+      if (grad) {
+        s.appendChild(svg('path', { d: line + 'L' + pts[pts.length - 1][0].toFixed(1) + ' ' + (T + ih) + 'L' + pts[0][0].toFixed(1) + ' ' + (T + ih) + 'Z', fill: 'url(#' + grad + ')' }));
+      }
+      s.appendChild(svg('path', { d: line, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      var lp = pts[pts.length - 1];
+      s.appendChild(svg('circle', { cx: lp[0], cy: lp[1], r: 3.5, fill: color }));
+    }
+    series('total', COLORS.total, hasWan ? null : 'gt', hasWan ? 1.5 : 2);
+    if (hasWan) {
+      series('tx', COLORS.tx, 'gx', 2);
+      series('rx', COLORS.rx, 'gr', 2);
+    }
+    box.textContent = '';
+    box.appendChild(s);
+  }
+
+  function setBars(d) {
+    var w = d.wan;
+    if (!w || !$('dl-bar')) { return; }
+    var peak = 1;
+    buf.forEach(function (p) { peak = Math.max(peak, p.rx || 0, p.tx || 0); });
+    [['dl', w.rxBps], ['ul', w.txBps]].forEach(function (b) {
+      var pct = Math.round(100 * b[1] / peak);
+      $(b[0] + '-bar').style.height = pct + '%';
+      setText(b[0] + '-pct', pct + '% of peak');
+      setValUnit(b[0] + '-val', b[1]);
+    });
+  }
+
+  // ---- renderers ----
+  function renderPill(d) {
+    setText('identity', d.identity || '-');
+    var pill = $('router-pill');
+    if (!pill) { return; }
+    pill.classList.toggle('stale', !!d.stale);
+    pill.title = d.stale ? 'Stale: ' + (d.lastError || 'no recent data') : 'Connected, updated ' + (d.updatedAt || '');
+  }
+
+  function renderInfo(d) {
+    var info = $('device-info');
+    if (!info) { return; }
+    info.textContent = '';
+    [['', d.identity], ['', d.board], ['ROS ', d.version], ['', d.cpuCount + '×CPU'], ['', fmtBytes(d.memory.total) + ' RAM']].forEach(function (p) {
+      var sp = el('span', '', p[0]);
+      sp.appendChild(el('b', '', p[1]));
+      info.appendChild(sp);
+    });
+  }
+
+  function renderDashboard(d) {
+    renderPill(d);
+    setText('cpu', d.cpu + '%');
+    setText('cpu-sub', d.cpuCount + ' core' + (d.cpuCount === 1 ? '' : 's'));
+    setText('mem', d.memory.pct + '%');
+    setText('mem-sub', fmtBytes(d.memory.used) + ' / ' + fmtBytes(d.memory.total));
+    setText('disk', d.disk.pct + '%');
+    setText('disk-sub', fmtBytes(d.disk.used) + ' / ' + fmtBytes(d.disk.total));
+    setGauge('cpu', d.cpu);
+    setGauge('mem', d.memory.pct);
+    setGauge('disk', d.disk.pct);
+    var t = $('temp');
+    if (t) {
+      var tc = d.temperatureC;
+      var lvl = tc === null ? '' : tc >= 75 ? ' hot' : tc >= 60 ? ' warm' : '';
+      t.className = 'temp mono' + (tc === null ? ' na' : lvl);
+      t.textContent = tc === null ? 'n/a' : tc.toFixed(0);
+      if (tc !== null) { t.appendChild(el('small', '', '°C')); }
+      $('temp-fill').className = 'temp-fill' + lvl;
+      $('temp-fill').style.width = (tc === null ? 0 : Math.max(0, Math.min(100, tc))) + '%';
+    }
+    setText('uptime', d.uptime);
+    setText('total-rx', fmtBps(d.totalRxBps));
+    buf.push({ t: new Date(), total: d.totalRxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
+    if (buf.length > POINTS) { buf.shift(); }
+    var on = !!d.wan;
+    ['wan-section', 'wan-legend', 'wan-legend-tx', 'wan-chip'].forEach(function (id) { var e = $(id); if (e) { e.hidden = !on; } });
+    if (on) {
+      setText('wan-rx', fmtBps(d.wan.rxBps));
+      setText('wan-tx', fmtBps(d.wan.txBps));
+      var txt = d.wan.interfaces.join(' · ') || '-';
+      if (d.wan.unknown.length) { txt += ' (unknown: ' + d.wan.unknown.join(', ') + ')'; }
+      setText('wan', txt);
+      setBars(d);
+    }
+    drawChart();
+    renderInfo(d);
     var banner = $('stale-banner');
     if (banner) { banner.hidden = !d.stale; setText('stale-msg', d.lastError); }
   }
+
+  function td(cls, text) { return el('td', cls, text); }
 
   function renderInterfaces(list) {
     var body = document.querySelector('#ifaces tbody');
     if (!body) { return; }
     body.textContent = '';
+    var tot = [0, 0, 0, 0];
     list.forEach(function (i) {
-      var tr = document.createElement('tr');
-      [i.name, i.type, fmtBps(i.rxBps), fmtBps(i.txBps), fmtBytes(i.rx30d), fmtBytes(i.tx30d)].forEach(function (t) {
-        var td = document.createElement('td');
-        td.textContent = t;
-        tr.appendChild(td);
-      });
+      var tr = el('tr', i.physical ? 'phys' : 'virt');
+      var name = td('');
+      var wrap = el('span', 'name');
+      var dot = el('i', 'dot' + (i.running ? '' : ' down'));
+      dot.title = i.running ? 'running' : 'not running';
+      wrap.appendChild(dot);
+      wrap.appendChild(document.createTextNode(i.name));
+      name.appendChild(wrap);
+      tr.appendChild(name);
+      var tc = td('');
+      tc.appendChild(el('span', 'chip' + (i.physical ? '' : ' off'), i.type));
+      tr.appendChild(tc);
+      tr.appendChild(td('num rx', fmtBps(i.rxBps)));
+      tr.appendChild(td('num tx', fmtBps(i.txBps)));
+      tr.appendChild(td('num vol', fmtBytes(i.rx30d)));
+      tr.appendChild(td('num vol', fmtBytes(i.tx30d)));
       body.appendChild(tr);
+      if (i.physical) { tot[0] += i.rxBps; tot[1] += i.txBps; tot[2] += i.rx30d; tot[3] += i.tx30d; }
     });
-  }
-
-  function poll(url, render) {
-    function tick() { getJSON(url).then(render).catch(function () {}); }
-    tick();
-    setInterval(tick, 5000);
+    var foot = document.querySelector('#ifaces tfoot');
+    foot.textContent = '';
+    var fr = el('tr');
+    var lbl = td('', 'Physical total');
+    lbl.colSpan = 2;
+    fr.appendChild(lbl);
+    fr.appendChild(td('num rx', fmtBps(tot[0])));
+    fr.appendChild(td('num tx', fmtBps(tot[1])));
+    fr.appendChild(td('num vol', fmtBytes(tot[2])));
+    fr.appendChild(td('num vol', fmtBytes(tot[3])));
+    foot.appendChild(fr);
+    var phys = list.filter(function (i) { return i.physical; }).length;
+    setText('iface-count', list.length + ' interfaces · ' + phys + ' physical');
   }
 
   function initSettings() {
     var form = $('settings-form');
     if (!form) { return; }
+    var msg = $('settings-msg'), warn = $('settings-warn'), btn = $('save-btn');
+    function show(e, cls, text) { e.className = 'msg ' + cls; e.textContent = text; e.hidden = !text; }
+    function showUnknown(u) {
+      show(warn, 'warn', u && u.length ? 'Not found on the router: ' + u.join(', ') + '. Check the names in RouterOS (/interface print).' : '');
+    }
+    getJSON('/api/settings').then(function (s) { showUnknown(s.unknown); }).catch(function () {});
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      var msg = $('settings-msg');
+      btn.disabled = true;
       fetch('/api/settings', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wanInterfaces: $('wan-input').value })
-      }).then(function (r) {
-        if (r.status === 401) { window.location = '/login'; throw new Error('unauthorized'); }
+      }).then(check).then(function (r) {
         return r.json().then(function (j) { return { ok: r.ok, body: j }; });
       }).then(function (res) {
-        if (!res.ok) { msg.textContent = res.body.error || 'Save failed'; return; }
+        if (!res.ok) { show(msg, 'err', res.body.error || 'Save failed'); showUnknown([]); return; }
         $('wan-input').value = res.body.wanInterfaces;
-        msg.textContent = 'Saved.' + (res.body.unknown.length ? ' Unknown interfaces: ' + res.body.unknown.join(', ') : '');
-      }).catch(function () {});
+        show(msg, 'ok', 'Settings saved.');
+        showUnknown(res.body.unknown);
+      }).catch(function (e) {
+        if (e.message !== 'unauthorized') { show(msg, 'err', 'Save failed: ' + e.message); }
+      }).then(function () { btn.disabled = false; });
     });
   }
 
+  function initClock() {
+    var c = $('clock');
+    if (!c) { return; }
+    function tick() { c.textContent = hms(new Date()); }
+    tick();
+    setInterval(tick, 1000);
+  }
+
   var page = document.body.getAttribute('data-page');
-  if (page === 'home') { poll('/api/dashboard', renderDashboard); }
+  if (!page) { return; }
+  initClock();
+  if (page === 'home') {
+    poll('/api/dashboard', renderDashboard);
+    var rt;
+    window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(drawChart, 150); });
+  } else {
+    poll('/api/dashboard', renderPill);
+  }
   if (page === 'network') { poll('/api/interfaces', renderInterfaces); }
   if (page === 'settings') { initSettings(); }
 })();
