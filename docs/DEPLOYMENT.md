@@ -94,7 +94,7 @@ Expose the dashboard on the LAN with a dst-nat (alternatively browse straight to
 /ip/firewall/filter/add chain=forward action=accept protocol=tcp dst-address=172.17.0.2 dst-port=8080 in-interface-list=LAN comment="mikroarm5-dashboards" place-before=0
 ```
 
-Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat` rules if needed. The dashboard is then at `http://192.168.88.1:8080`. Do not expose it on the WAN: there is no login rate limiting.
+Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat` rules if needed. The dashboard is then at `http://192.168.88.1:8080`. Do not expose it on the WAN: login is only throttled per IP (5 failures per 15 minutes).
 
 ## 5. Mounts and environment
 

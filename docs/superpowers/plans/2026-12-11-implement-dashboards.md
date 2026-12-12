@@ -22,10 +22,10 @@
 
 | Topic | Decision |
 |---|---|
-| Router access | REST API over HTTP (`/rest`). Port 80 is open on 12.0.10.1, while 443/8728/8729 are closed. Scheme is configurable, so HTTPS also works. |
+| Router access | REST API over HTTP (`/rest`). Port 80 was open on the test router, while 443/8728/8729 are closed. Scheme is configurable, so HTTPS also works. |
 | Router credentials | `ROUTER_USER` and `ROUTER_PASSWORD` are both **required** env vars with no defaults baked into code or image. The user has provided a temporary REST user for development and testing (credentials given in the session; deleted later). They are passed only as env vars on the command line or `docker run -e`, and never committed to the repo or written to `.env` files. |
 | App login | `DASHBOARD_USER`, `DASHBOARD_PASSWORD`. Sessions live in memory with a random token in an HttpOnly, SameSite=Strict cookie, compared in constant time. |
-| Other env | `ROUTER_ADDRESS` (default `12.0.10.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
+| Other env | `ROUTER_ADDRESS` (default `192.168.88.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
 | Rates | Built from `rx-byte`/`tx-byte` deltas between polls, which takes one `/rest/interface` call per poll. A counter reset (new < old) counts the new value as the delta. |
 | 30-day totals | Per interface, per day buckets (`YYYY-MM-DD` → rx, tx bytes). Buckets older than 30 days are pruned. |
 | "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `lte`; RouterOS reports SFP ports as `ether`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Confirmed by user.* |
@@ -87,7 +87,7 @@ Tests first (table-driven, using `t.Setenv`):
 - a missing `DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER` or `ROUTER_PASSWORD` returns an error that names the variable
 - `POLL_INTERVAL=abc` returns an error, and `POLL_INTERVAL=2s` parses
 - `ROUTER_SCHEME=ftp` returns an error
-- `BaseURL()` returns `http://12.0.10.1/rest`
+- `BaseURL()` returns `http://192.168.88.1/rest`
 
 API: `func Load() (Config, error)`, plus `func (c Config) BaseURL() string`. Passwords are never logged: `Config.String()` redacts them, and a test covers this.
 
@@ -220,7 +220,7 @@ Wire it all in `main.go` with signal handling (SIGTERM → persist → exit).
 
 - [x] Check the device facts via `/rest/system/resource` (done 2026-12-11: `architecture-name=arm`, `cpu-count=2`, board `hEX S`, RouterOS `7.25.3`, 512 MB RAM, 128 MB disk)
 - [x] Capture real responses into `internal/routeros/testdata/real/*.json` (scrubbed of serials/MACs) and add tests that parse them. Fix any parsing differences test-first.
-- [x] Run the armv5 image locally (emulated) against 12.0.10.1, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
+- [x] Run the armv5 image locally (emulated) against the test router, take screenshots with real data and log API responses to `docs/proof/`. 💾 Commit
 - [x] Hand the user `dist/mikroarm5-dashboards-armv5.tar` and `docs/DEPLOYMENT.md`. The user deploys on the hEX S.
 
 ### Task 11: Documentation

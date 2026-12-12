@@ -6,7 +6,7 @@
 # Against the real router instead of the fake one (no credentials are stored here;
 # pass them from your shell):
 #
-#   ROUTER_ADDRESS=12.0.10.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
+#   ROUTER_ADDRESS=192.168.88.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
 #     docker compose up --build --no-deps dashboards
 #
 # The app builds for linux/arm/v5 by default and runs under QEMU emulation, like it

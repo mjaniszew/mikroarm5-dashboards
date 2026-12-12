@@ -39,7 +39,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.RouterAddress != "12.0.10.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
+	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
 		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
 		c.PollInterval != 5*time.Second || c.PersistInterval != 10*time.Minute {
 		t.Fatalf("bad defaults: %+v", c)
@@ -108,7 +108,7 @@ func TestMultipleErrorsCollected(t *testing.T) {
 func TestBaseURL(t *testing.T) {
 	setEnv(t, nil, "")
 	c, _ := Load()
-	if got := c.BaseURL(); got != "http://12.0.10.1/rest" {
+	if got := c.BaseURL(); got != "http://192.168.88.1/rest" {
 		t.Fatalf("got %s", got)
 	}
 }

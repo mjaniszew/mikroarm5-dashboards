@@ -58,7 +58,7 @@ func Load() (Config, error) {
 		DashboardPassword: req("DASHBOARD_PASSWORD"),
 		RouterUser:        req("ROUTER_USER"),
 		RouterPassword:    req("ROUTER_PASSWORD"),
-		RouterAddress:     getenv("ROUTER_ADDRESS", "12.0.10.1"),
+		RouterAddress:     getenv("ROUTER_ADDRESS", "192.168.88.1"),
 		RouterScheme:      getenv("ROUTER_SCHEME", "http"),
 		ListenAddr:        getenv("LISTEN_ADDR", ":8080"),
 		DataDir:           getenv("DATA_DIR", "/data"),

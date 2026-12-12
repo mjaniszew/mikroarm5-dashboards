@@ -34,7 +34,7 @@ docker compose up --build        # app + fake RouterOS, http://127.0.0.1:8080 (a
 docker compose down -v           # stop and drop the data volume
 
 # against a real router (credentials come from your shell, never from a file)
-ROUTER_ADDRESS=12.0.10.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
+ROUTER_ADDRESS=192.168.88.1 ROUTER_USER=<user> ROUTER_PASSWORD=<password> \
   docker compose up --build --no-deps dashboards
 ```
 

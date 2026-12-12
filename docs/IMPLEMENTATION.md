@@ -127,7 +127,7 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 |---|---|---|---|
 | `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | yes | - | Dashboard login. |
 | `ROUTER_USER`, `ROUTER_PASSWORD` | yes | - | RouterOS REST account (read-only group). |
-| `ROUTER_ADDRESS` | no | `12.0.10.1` | Host (and optional port) of the router as seen from the container, for example the veth gateway/bridge IP. |
+| `ROUTER_ADDRESS` | no | `192.168.88.1` | Host (and optional port) of the router as seen from the container, for example the veth gateway/bridge IP. |
 | `ROUTER_SCHEME` | no | `http` | `http` or `https`. |
 | `ROUTER_INSECURE_TLS` | no | `false` | Skip certificate verification (self-signed `www-ssl`). |
 | `LISTEN_ADDR` | no | `:8080` | |
