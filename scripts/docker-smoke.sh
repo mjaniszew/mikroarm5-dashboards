@@ -94,6 +94,30 @@ PY
 pass "dashboard wan non-null"
 curl -sf -b "$JAR" "$BASE/api/settings" | pretty > "$PROOF/settings.json"
 
+echo "== clients"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H 'Content-Type: application/json' -d '{"wirelessInterfaces":"ether3_ap"}' "$BASE/api/settings")
+[ "$code" = 200 ] || fail "POST wireless settings $code"
+pass "POST /api/settings wirelessInterfaces 200"
+sleep 5
+curl -sf -b "$JAR" "$BASE/api/clients" > "$TMP/clients.json" || fail "clients request"
+python3 -m json.tool < "$TMP/clients.json" > "$PROOF/clients.json"
+python3 - "$TMP/clients.json" <<'PY2' || { cat "$PROOF/clients.json"; fail "clients checks"; }
+import json,sys
+d=json.load(open(sys.argv[1]))
+ok=len(d.get("wired") or [])>0 and len(d.get("wireless") or [])>0 and d.get("stale") is False
+ok=ok and any(c.get("rxBps",0)>0 for c in (d.get("wired") or [])+(d.get("wireless") or []))
+sys.exit(0 if ok else 1)
+PY2
+pass "/api/clients wired>0, wireless>0, stale=false, some rxBps>0"
+curl -sf -b "$JAR" "$BASE/api/dashboard" > "$TMP/dash3.json"
+python3 - "$TMP/dash3.json" "$TMP/clients.json" <<'PY2' || fail "dashboard client counts mismatch"
+import json,sys
+d=json.load(open(sys.argv[1])); c=json.load(open(sys.argv[2]))
+n=d.get("clients") or {}
+sys.exit(0 if n.get("wired")==len(c["wired"]) and n.get("wireless")==len(c["wireless"]) else 1)
+PY2
+pass "dashboard clients counts match /api/clients"
+
 for i in $(seq 1 30); do [ -f "$TMP/state.json" ] && break; sleep 1; done
 [ -f "$TMP/state.json" ] || fail "state.json not created"
 pass "state.json persisted"
@@ -106,6 +130,11 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" --data-urlencode usernam
 curl -sf -b "$JAR" "$BASE/api/settings" | pretty > "$PROOF/settings-after-restart.json"
 grep -q wan_eth1 "$PROOF/settings-after-restart.json" || fail "settings lost after restart"
 pass "settings survive restart"
+grep -q ether3_ap "$PROOF/settings-after-restart.json" || fail "wirelessInterfaces lost after restart"
+pass "wirelessInterfaces survive restart"
+for i in $(seq 1 30); do grep -q clientDaily "$TMP/state.json" 2>/dev/null && break; sleep 1; done
+grep -q clientDaily "$TMP/state.json" || fail "state.json has no clientDaily"
+pass "state.json contains clientDaily"
 
 echo "== graceful stop"
 start=$(date +%s)

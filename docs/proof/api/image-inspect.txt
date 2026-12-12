@@ -1,12 +1,12 @@
 [
     {
-        "Id": "sha256:e37adc6510807e6c95413bd27ef04832790358c8f5e38f79f74f7fe4cb2f8403",
+        "Id": "sha256:2145ed3361edd107a63bab5686c5e201118541445d1843d4f1477542462fa7fc",
         "RepoTags": [
             "mikroarm5-dashboards:smoke"
         ],
         "RepoDigests": [],
         "Comment": "buildkit.dockerfile.v0",
-        "Created": "2026-12-11T20:11:08.766201542Z",
+        "Created": "2026-12-12T20:09:28.134863754Z",
         "Config": {
             "ExposedPorts": {
                 "8080/tcp": {}
@@ -27,13 +27,13 @@
         "Architecture": "arm",
         "Variant": "v5",
         "Os": "linux",
-        "Size": 10468103,
+        "Size": 10533639,
         "GraphDriver": {
             "Data": {
                 "LowerDir": "/var/lib/docker/overlay2/vf3z31487jswhh2xcru6hxtgb/diff",
-                "MergedDir": "/var/lib/docker/overlay2/m463ws6jpgnyvb3puf9ta3zic/merged",
-                "UpperDir": "/var/lib/docker/overlay2/m463ws6jpgnyvb3puf9ta3zic/diff",
-                "WorkDir": "/var/lib/docker/overlay2/m463ws6jpgnyvb3puf9ta3zic/work"
+                "MergedDir": "/var/lib/docker/overlay2/wx0s2vkyh4w0wv9okskxecelh/merged",
+                "UpperDir": "/var/lib/docker/overlay2/wx0s2vkyh4w0wv9okskxecelh/diff",
+                "WorkDir": "/var/lib/docker/overlay2/wx0s2vkyh4w0wv9okskxecelh/work"
             },
             "Name": "overlay2"
         },
@@ -41,11 +41,11 @@
             "Type": "layers",
             "Layers": [
                 "sha256:1f640060dda255963a4da62ca65a61459432d2341be2e1f3e1bc1dc4dd2dc78f",
-                "sha256:f1ce9617379f170d881e40345feed3d751159918e4c072c7f92956b9461dc6b2"
+                "sha256:81ed0dbe78a5fbf7cbed65edf2d7eee886bec00349486ab2244dd60b8886c077"
             ]
         },
         "Metadata": {
-            "LastTagTime": "2026-12-11T20:11:08.787865167Z"
+            "LastTagTime": "2026-12-12T20:09:28.160468879Z"
         }
     }
 ]

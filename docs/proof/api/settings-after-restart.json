@@ -1,4 +1,6 @@
 {
     "wanInterfaces": "wan_eth1",
-    "unknown": []
+    "unknown": [],
+    "wirelessInterfaces": "ether3_ap",
+    "unknownWireless": []
 }

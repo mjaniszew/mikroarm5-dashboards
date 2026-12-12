@@ -6,13 +6,13 @@
 #1 DONE 0.0s
 
 #2 resolve image config for docker-image://docker.io/docker/dockerfile:1
-#2 DONE 0.2s
+#2 DONE 0.9s
 
 #3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #3 CACHED
 
 #4 [internal] load metadata for docker.io/library/golang:1.27-alpine
-#4 DONE 0.2s
+#4 DONE 0.7s
 
 #5 [internal] load .dockerignore
 #5 transferring context: 66B done
@@ -22,16 +22,16 @@
 #6 DONE 0.0s
 
 #7 [internal] load build context
-#7 transferring context: 2.41kB done
+#7 transferring context: 189.89kB 0.0s done
 #7 DONE 0.0s
 
-#8 [build 2/7] RUN apk add --no-cache ca-certificates
+#8 [build 3/7] WORKDIR /src
 #8 CACHED
 
-#9 [build 3/7] WORKDIR /src
+#9 [build 4/7] COPY go.mod ./
 #9 CACHED
 
-#10 [build 4/7] COPY go.mod ./
+#10 [build 2/7] RUN apk add --no-cache ca-certificates
 #10 CACHED
 
 #11 [build 5/7] RUN go mod download
@@ -41,7 +41,7 @@
 #12 DONE 0.0s
 
 #13 [build 7/7] RUN --mount=type=cache,target=/root/.cache/go-build     CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5     go build -trimpath -ldflags "-s -w -X main.version=smoke"     -o /out/mikroarm5-dashboards ./cmd/mikroarm5-dashboards
-#13 DONE 0.3s
+#13 DONE 0.4s
 
 #14 [stage-3 1/2] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 #14 CACHED
@@ -51,11 +51,11 @@
 
 #16 exporting to image
 #16 exporting layers 0.0s done
-#16 writing image sha256:e37adc6510807e6c95413bd27ef04832790358c8f5e38f79f74f7fe4cb2f8403 done
+#16 writing image sha256:2145ed3361edd107a63bab5686c5e201118541445d1843d4f1477542462fa7fc done
 #16 naming to docker.io/library/mikroarm5-dashboards:smoke done
 #16 DONE 0.0s
 
-View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/spu96nexsp44tp70bwvq9sy8q
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/k7q9a2cnc59guoowqsiximky5
 #0 building with "desktop-linux" instance using docker driver
 
 #1 [internal] load build definition from Dockerfile
@@ -79,16 +79,16 @@ View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux
 #6 DONE 0.0s
 
 #7 [internal] load build context
-#7 transferring context: 2.41kB done
+#7 transferring context: 3.33kB done
 #7 DONE 0.0s
 
 #8 [build 3/7] WORKDIR /src
 #8 CACHED
 
-#9 [build 4/7] COPY go.mod ./
+#9 [build 2/7] RUN apk add --no-cache ca-certificates
 #9 CACHED
 
-#10 [build 2/7] RUN apk add --no-cache ca-certificates
+#10 [build 4/7] COPY go.mod ./
 #10 CACHED
 
 #11 [build 5/7] RUN go mod download
@@ -101,21 +101,21 @@ View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux
 #13 DONE 0.4s
 
 #14 [fakerouteros-build 1/1] RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/fakerouteros ./cmd/fakerouteros
-#14 DONE 5.8s
+#14 DONE 5.6s
 
 #15 [fakerouteros 1/1] COPY --from=fakerouteros-build /out/fakerouteros /fakerouteros
-#15 CACHED
+#15 DONE 0.0s
 
 #16 exporting to image
-#16 exporting layers done
-#16 writing image sha256:840bdd93d77dfff02ab8e7a33175c42936e495e5089938b06a45726e769e4f6f done
+#16 exporting layers 0.0s done
+#16 writing image sha256:1980f80cedba704d6b8d3ad737113c7903a078dc292bd7923e91ebd927076f7c done
 #16 naming to docker.io/library/mikroarm5-fakerouteros:smoke done
 #16 DONE 0.0s
 
-View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/yrzb3ej3pyuvsnvmq8sjtdssk
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/l724cgbea6r93psezjpjj7ol2
 == image checks
 PASS: architecture arm/v5
-image size: 10468103 bytes
+image size: 10533639 bytes
 PASS: image size < 15MB
 == start containers
 PASS: /healthz 200
@@ -124,14 +124,20 @@ PASS: dashboard stale=false, totalRxBps>0
 PASS: /api/interfaces ok
 PASS: POST /api/settings 200
 PASS: dashboard wan non-null
+== clients
+PASS: POST /api/settings wirelessInterfaces 200
+PASS: /api/clients wired>0, wireless>0, stale=false, some rxBps>0
+PASS: dashboard clients counts match /api/clients
 PASS: state.json persisted
 == restart
 PASS: settings survive restart
+PASS: wirelessInterfaces survive restart
+PASS: state.json contains clientDaily
 == graceful stop
-stop took 1s, exit code 0
-{"time":"2026-12-11T20:11:16.108463879Z","level":"INFO","msg":"starting","version":"smoke","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:smokerouter RouterPassword:*** RouterAddress:mikroarm5-smoke-fake:18080 RouterScheme:http RouterInsecureTLS:false ListenAddr::8080 DataDir:/data PollInterval:2s PersistInterval:20s}"}
-{"time":"2026-12-11T20:11:27.515156259Z","level":"INFO","msg":"shutting down"}
-{"time":"2026-12-11T20:11:27.880217676Z","level":"INFO","msg":"starting","version":"smoke","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:smokerouter RouterPassword:*** RouterAddress:mikroarm5-smoke-fake:18080 RouterScheme:http RouterInsecureTLS:false ListenAddr::8080 DataDir:/data PollInterval:2s PersistInterval:20s}"}
-{"time":"2026-12-11T20:11:28.996351218Z","level":"INFO","msg":"shutting down"}
+stop took 0s, exit code 0
+{"time":"2026-12-12T20:09:35.365496549Z","level":"INFO","msg":"starting","version":"smoke","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:smokerouter RouterPassword:*** RouterAddress:mikroarm5-smoke-fake:18080 RouterScheme:http RouterInsecureTLS:false ListenAddr::8080 DataDir:/data PollInterval:2s PersistInterval:20s}"}
+{"time":"2026-12-12T20:09:51.987541293Z","level":"INFO","msg":"shutting down"}
+{"time":"2026-12-12T20:09:52.346839126Z","level":"INFO","msg":"starting","version":"smoke","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:smokerouter RouterPassword:*** RouterAddress:mikroarm5-smoke-fake:18080 RouterScheme:http RouterInsecureTLS:false ListenAddr::8080 DataDir:/data PollInterval:2s PersistInterval:20s}"}
+{"time":"2026-12-12T20:09:53.490036793Z","level":"INFO","msg":"shutting down"}
 PASS: graceful shutdown
 ALL SMOKE CHECKS PASSED

@@ -3,7 +3,7 @@
     "board": "hEX S",
     "version": "7.25.3",
     "uptime": "1h49m15s",
-    "cpu": 13,
+    "cpu": 5,
     "cpuCount": 2,
     "memory": {
         "used": 92467200,
@@ -15,10 +15,15 @@
         "total": 134217728,
         "pct": 19
     },
-    "temperatureC": 61,
-    "totalRxBps": 22408169.247061543,
+    "temperatureC": 54.8,
+    "totalRxBps": 28941252.425692722,
+    "totalTxBps": 6412548.544274932,
     "wan": null,
+    "clients": {
+        "wired": 5,
+        "wireless": 0
+    },
     "stale": false,
     "lastError": "",
-    "updatedAt": "2026-12-11T20:11:22Z"
+    "updatedAt": "2026-12-12T20:09:41Z"
 }
