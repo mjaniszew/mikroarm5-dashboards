@@ -1,0 +1,123 @@
+package routeros
+
+import (
+	"context"
+	"errors"
+	"strings"
+)
+
+const (
+	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,disabled"
+	pathARP    = "/ip/arp?.proplist=address,mac-address,interface,status,complete,invalid,disabled"
+	pathHosts  = "/interface/bridge/host?.proplist=mac-address,on-interface,interface,vid,local,invalid,disabled"
+	pathVLANs  = "/interface/vlan?.proplist=name,vlan-id"
+	pathWifi   = "/interface/wifi/registration-table?.proplist=mac-address,interface,ssid"
+	pathConns  = "/ip/firewall/connection?.proplist=.id,src-address,reply-src-address,orig-bytes,repl-bytes"
+)
+
+// Clients implements Client. A 4xx from the Wi-Fi registration table (e.g.
+// the wifi package is missing) yields an empty Wifi list; any other error
+// fails the whole call.
+func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
+	var d ClientData
+	var leases, arp, hosts, vlans, wifi, conns []map[string]string
+	for _, g := range []struct {
+		path string
+		dst  *[]map[string]string
+	}{{pathLeases, &leases}, {pathARP, &arp}, {pathHosts, &hosts}, {pathVLANs, &vlans}, {pathConns, &conns}} {
+		if err := c.get(ctx, g.path, g.dst); err != nil {
+			return ClientData{}, err
+		}
+	}
+	if err := c.get(ctx, pathWifi, &wifi); err != nil {
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status < 400 || he.Status >= 500 {
+			return ClientData{}, err
+		}
+		wifi = nil
+	}
+
+	d.Leases = make([]Lease, 0, len(leases))
+	for _, m := range leases {
+		if m["disabled"] == "true" {
+			continue
+		}
+		d.Leases = append(d.Leases, Lease{
+			MAC:      normMAC(firstNonEmpty(m["active-mac-address"], m["mac-address"])),
+			Address:  firstNonEmpty(m["active-address"], m["address"]),
+			HostName: m["host-name"], Comment: m["comment"], Status: m["status"],
+		})
+	}
+	d.ARP = make([]ARPEntry, 0, len(arp))
+	for _, m := range arp {
+		if skipRow(m) {
+			continue
+		}
+		d.ARP = append(d.ARP, ARPEntry{
+			MAC: normMAC(m["mac-address"]), Address: m["address"], Interface: m["interface"],
+			Status: m["status"], Complete: m["complete"] == "true",
+		})
+	}
+	d.Hosts = make([]BridgeHost, 0, len(hosts))
+	for _, m := range hosts {
+		if skipRow(m) {
+			continue
+		}
+		vid, err := parseUint(m, "vid")
+		if err != nil {
+			return ClientData{}, err
+		}
+		d.Hosts = append(d.Hosts, BridgeHost{
+			MAC: normMAC(m["mac-address"]), Port: firstNonEmpty(m["on-interface"], m["interface"]),
+			VID: int(vid), Local: m["local"] == "true",
+		})
+	}
+	d.VLANs = make([]VLAN, 0, len(vlans))
+	for _, m := range vlans {
+		id, err := parseUint(m, "vlan-id")
+		if err != nil {
+			return ClientData{}, err
+		}
+		d.VLANs = append(d.VLANs, VLAN{Name: m["name"], ID: int(id)})
+	}
+	d.Wifi = make([]WifiReg, 0, len(wifi))
+	for _, m := range wifi {
+		d.Wifi = append(d.Wifi, WifiReg{MAC: normMAC(m["mac-address"]), Interface: m["interface"], SSID: m["ssid"]})
+	}
+	d.Conns = make([]Connection, 0, len(conns))
+	for _, m := range conns {
+		orig, err := parseUint(m, "orig-bytes")
+		if err != nil {
+			return ClientData{}, err
+		}
+		repl, err := parseUint(m, "repl-bytes")
+		if err != nil {
+			return ClientData{}, err
+		}
+		d.Conns = append(d.Conns, Connection{
+			ID: m[".id"], Src: stripPort(m["src-address"]), ReplySrc: stripPort(m["reply-src-address"]),
+			OrigBytes: orig, ReplBytes: repl,
+		})
+	}
+	return d, nil
+}
+
+func skipRow(m map[string]string) bool { return m["invalid"] == "true" || m["disabled"] == "true" }
+
+func normMAC(s string) string { return strings.ToUpper(s) }
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// stripPort removes ":port" from an IPv4 "ip:port" address. Strings with no
+// colon or several colons (IPv6) are returned unchanged.
+func stripPort(s string) string {
+	if strings.Count(s, ":") != 1 {
+		return s
+	}
+	return s[:strings.IndexByte(s, ':')]
+}

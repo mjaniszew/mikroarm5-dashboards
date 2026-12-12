@@ -1,0 +1,59 @@
+[
+ {
+  ".id": "*34",
+  "active-address": "12.0.1.251",
+  "active-mac-address": "02:00:00:00:00:01",
+  "address": "12.0.1.251",
+  "disabled": "false",
+  "host-name": "phone",
+  "mac-address": "02:00:00:00:00:01",
+  "status": "bound"
+ },
+ {
+  ".id": "*39",
+  "active-address": "12.0.1.249",
+  "active-mac-address": "02:00:00:00:00:02",
+  "address": "12.0.1.249",
+  "disabled": "false",
+  "host-name": "pihole",
+  "mac-address": "02:00:00:00:00:02",
+  "status": "bound"
+ },
+ {
+  ".id": "*3D",
+  "active-address": "12.0.10.250",
+  "active-mac-address": "02:00:00:00:00:05",
+  "address": "12.0.10.250",
+  "comment": "Work laptop",
+  "disabled": "false",
+  "host-name": "laptop",
+  "mac-address": "02:00:00:00:00:05",
+  "status": "bound"
+ },
+ {
+  ".id": "*3A",
+  "active-address": "12.0.20.254",
+  "active-mac-address": "02:00:00:00:00:06",
+  "address": "12.0.20.254",
+  "disabled": "false",
+  "host-name": "iot-plug",
+  "mac-address": "02:00:00:00:00:06",
+  "status": "bound"
+ },
+ {
+  ".id": "*41",
+  "address": "12.0.1.247",
+  "disabled": "false",
+  "host-name": "printer",
+  "mac-address": "02:00:00:00:00:07",
+  "status": "waiting"
+ },
+ {
+  ".id": "*4C",
+  "address": "12.0.10.245",
+  "disabled": "true",
+  "host-name": "old-tv",
+  "mac-address": "02:00:00:00:00:08",
+  "status": "waiting"
+ }
+]

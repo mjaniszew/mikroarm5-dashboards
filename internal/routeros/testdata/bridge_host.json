@@ -1,0 +1,71 @@
+[
+ {
+  ".id": "*7A",
+  "disabled": "false",
+  "interface": "lan_bridge",
+  "invalid": "false",
+  "local": "true",
+  "mac-address": "02:00:00:00:00:FE",
+  "on-interface": "lan_bridge"
+ },
+ {
+  ".id": "*72",
+  "disabled": "false",
+  "interface": "ether5_sw",
+  "invalid": "false",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:04",
+  "on-interface": "ether5_sw",
+  "vid": "1"
+ },
+ {
+  ".id": "*64",
+  "disabled": "false",
+  "interface": "ether3_ap",
+  "invalid": "false",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:01",
+  "on-interface": "ether3_ap",
+  "vid": "1"
+ },
+ {
+  ".id": "*5F",
+  "disabled": "false",
+  "interface": "ether4_sw",
+  "invalid": "false",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:05",
+  "on-interface": "ether4_sw",
+  "vid": "1"
+ },
+ {
+  ".id": "*6B",
+  "disabled": "false",
+  "interface": "ether4_sw",
+  "invalid": "false",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:05",
+  "on-interface": "ether4_sw",
+  "vid": "10"
+ },
+ {
+  ".id": "*66",
+  "disabled": "false",
+  "interface": "ether3_ap",
+  "invalid": "false",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:06",
+  "on-interface": "ether3_ap",
+  "vid": "20"
+ },
+ {
+  ".id": "*7D",
+  "disabled": "false",
+  "interface": "ether3_ap",
+  "invalid": "true",
+  "local": "false",
+  "mac-address": "02:00:00:00:00:0C",
+  "on-interface": "ether3_ap",
+  "vid": "1"
+ }
+]

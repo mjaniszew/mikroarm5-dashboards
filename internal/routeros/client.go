@@ -54,7 +54,7 @@ func (c *HTTPClient) get(ctx context.Context, path string, out any) error {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w (GET %s: HTTP %d)", ErrUnauthorized, path, resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("routeros: GET %s: HTTP %d", path, resp.StatusCode)
+		return &HTTPError{Path: path, Status: resp.StatusCode}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("routeros: decode %s: %w", path, err)

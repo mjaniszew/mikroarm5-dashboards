@@ -1,0 +1,30 @@
+[
+ {
+  ".id": "*9B",
+  "orig-bytes": "867263",
+  "repl-bytes": "213386",
+  "reply-src-address": "160.79.104.10",
+  "src-address": "12.0.10.250"
+ },
+ {
+  ".id": "*F6",
+  "orig-bytes": "4902",
+  "repl-bytes": "9467",
+  "reply-src-address": "142.250.147.188",
+  "src-address": "12.0.1.251"
+ },
+ {
+  ".id": "*F8",
+  "orig-bytes": "65",
+  "repl-bytes": "127",
+  "reply-src-address": "192.168.0.1:53",
+  "src-address": "12.0.20.254:51234"
+ },
+ {
+  ".id": "*FA",
+  "orig-bytes": "0",
+  "repl-bytes": "0",
+  "reply-src-address": "12.0.1.1",
+  "src-address": "12.0.1.249"
+ }
+]

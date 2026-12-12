@@ -39,6 +39,9 @@ func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 	}, nil
 }
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
+func (s *stubClient) Clients(context.Context) (routeros.ClientData, error) {
+	return routeros.ClientData{}, nil
+}
 
 type env struct {
 	now     time.Time // fake clock for the login limiter

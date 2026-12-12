@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,13 +19,28 @@ const (
 )
 
 // fixtureServer serves the real scrubbed fixtures with basic auth.
+// An override body of the form "<status>|<body>" (e.g. "400|{...}") replies
+// with that status; a plain body replies 200.
 func fixtureServer(t *testing.T, overrides map[string]string) *httptest.Server {
 	t.Helper()
+	return fixtureServerRec(t, overrides, nil)
+}
+
+// fixtureServerRec is fixtureServer with an optional recorder called for
+// every authenticated request.
+func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.Request)) *httptest.Server {
+	t.Helper()
 	files := map[string]string{
-		"/rest/system/resource": "resource.json",
-		"/rest/system/health":   "health.json",
-		"/rest/interface":       "interface.json",
-		"/rest/system/identity": "identity.json",
+		"/rest/system/resource":                   "resource.json",
+		"/rest/system/health":                     "health.json",
+		"/rest/interface":                         "interface.json",
+		"/rest/system/identity":                   "identity.json",
+		"/rest/ip/dhcp-server/lease":              "lease.json",
+		"/rest/ip/arp":                            "arp.json",
+		"/rest/interface/bridge/host":             "bridge_host.json",
+		"/rest/interface/vlan":                    "vlan.json",
+		"/rest/interface/wifi/registration-table": "wifi_reg.json",
+		"/rest/ip/firewall/connection":            "connection.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, ok := r.BasicAuth()
@@ -37,7 +53,16 @@ func fixtureServer(t *testing.T, overrides map[string]string) *httptest.Server {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		if rec != nil {
+			rec(r)
+		}
 		if body, ok := overrides[r.URL.Path]; ok {
+			if st, rest, found := strings.Cut(body, "|"); found && len(st) == 3 {
+				if code, err := strconv.Atoi(st); err == nil {
+					w.WriteHeader(code)
+					body = rest
+				}
+			}
 			_, _ = w.Write([]byte(body))
 			return
 		}

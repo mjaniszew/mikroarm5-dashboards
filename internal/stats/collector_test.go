@@ -50,6 +50,9 @@ func (c *stubClient) Identity(context.Context) (string, error) {
 	c.idCalls++
 	return c.identity, c.idErr
 }
+func (c *stubClient) Clients(context.Context) (routeros.ClientData, error) {
+	return routeros.ClientData{}, nil
+}
 func (c *stubClient) setRx(name string, rx, tx uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -4,6 +4,7 @@ package routeros
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -48,10 +49,63 @@ func (i Interface) Physical() bool {
 	return false
 }
 
+// HTTPError is returned for a non-200 response other than 401/403.
+type HTTPError struct {
+	Path   string
+	Status int
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("routeros: GET %s: HTTP %d", e.Path, e.Status)
+}
+
+// Lease is one /ip/dhcp-server/lease row. MAC and Address prefer the
+// active-* fields. MAC is upper case.
+type Lease struct{ MAC, Address, HostName, Comment, Status string }
+
+// ARPEntry is one /ip/arp row. Interface is the L3 interface.
+type ARPEntry struct {
+	MAC, Address, Interface, Status string
+	Complete                        bool
+}
+
+// BridgeHost is one /interface/bridge/host row.
+type BridgeHost struct {
+	MAC, Port string // Port = on-interface, falling back to interface
+	VID       int    // 0 when absent
+	Local     bool
+}
+
+// VLAN is one /interface/vlan row.
+type VLAN struct {
+	Name string
+	ID   int
+}
+
+// WifiReg is one /interface/wifi/registration-table row.
+type WifiReg struct{ MAC, Interface, SSID string }
+
+// Connection is one /ip/firewall/connection row.
+type Connection struct {
+	ID, Src, ReplySrc    string // IPs without port
+	OrigBytes, ReplBytes uint64
+}
+
+// ClientData is the raw material for the connected-clients view.
+type ClientData struct {
+	Leases []Lease
+	ARP    []ARPEntry
+	Hosts  []BridgeHost
+	VLANs  []VLAN
+	Wifi   []WifiReg
+	Conns  []Connection
+}
+
 // Client reads data from a router.
 type Client interface {
 	Resource(ctx context.Context) (Resource, error)
 	Health(ctx context.Context) (Health, error)
 	Interfaces(ctx context.Context) ([]Interface, error)
 	Identity(ctx context.Context) (string, error)
+	Clients(ctx context.Context) (ClientData, error)
 }

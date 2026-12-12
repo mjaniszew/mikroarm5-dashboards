@@ -1,0 +1,61 @@
+[
+ {
+  ".id": "*1",
+  "address": "12.0.1.251",
+  "complete": "true",
+  "disabled": "false",
+  "interface": "lan_bridge",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:01",
+  "status": "stale"
+ },
+ {
+  ".id": "*2",
+  "address": "172.18.0.3",
+  "complete": "false",
+  "disabled": "false",
+  "interface": "containers_bridge",
+  "invalid": "false",
+  "status": "failed"
+ },
+ {
+  ".id": "*9",
+  "address": "12.0.10.250",
+  "complete": "true",
+  "disabled": "false",
+  "interface": "vlan10",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:05",
+  "status": "reachable"
+ },
+ {
+  ".id": "*8",
+  "address": "12.0.20.254",
+  "complete": "true",
+  "disabled": "false",
+  "interface": "vlan20",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:06",
+  "status": "reachable"
+ },
+ {
+  ".id": "*A",
+  "address": "192.168.0.1",
+  "complete": "true",
+  "disabled": "false",
+  "interface": "lte1",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:0a",
+  "status": "stale"
+ },
+ {
+  ".id": "*14",
+  "address": "12.0.1.99",
+  "complete": "true",
+  "disabled": "false",
+  "interface": "lan_bridge",
+  "invalid": "true",
+  "mac-address": "02:00:00:00:00:0B",
+  "status": "stale"
+ }
+]
