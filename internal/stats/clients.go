@@ -19,48 +19,45 @@ type clientRow struct {
 
 // clientTables indexes the router tables by upper-case MAC.
 type clientTables struct {
-	leases map[string][]routeros.Lease
-	arp    map[string][]routeros.ARPEntry
-	hosts  map[string][]routeros.BridgeHost
-	wifi   map[string]routeros.WifiReg
-	vlans  map[string]int
-	order  []string // MACs in first-seen order
+	names   map[string]routeros.Lease        // lease used for the name, bound first
+	hosts   map[string][]routeros.BridgeHost // non-local, non-bridge ports only
+	hostMAC []string                         // MACs of hosts in API order
+	wifi    map[string]routeros.WifiReg
+	vlans   map[string]int // interface name -> VLAN ID
+	servers map[string]string
+	bridges map[string]bool
 }
 
-func indexClientTables(d routeros.ClientData) clientTables {
+func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 	t := clientTables{
-		leases: map[string][]routeros.Lease{},
-		arp:    map[string][]routeros.ARPEntry{},
-		hosts:  map[string][]routeros.BridgeHost{},
-		wifi:   map[string]routeros.WifiReg{},
-		vlans:  make(map[string]int, len(d.VLANs)),
+		names:   map[string]routeros.Lease{},
+		hosts:   map[string][]routeros.BridgeHost{},
+		wifi:    map[string]routeros.WifiReg{},
+		vlans:   make(map[string]int, len(d.VLANs)),
+		servers: make(map[string]string, len(d.DHCPServers)),
+		bridges: make(map[string]bool, len(bridges)),
 	}
-	seen := map[string]bool{}
-	add := func(mac string) string {
-		mac = strings.ToUpper(mac)
-		if mac != "" && !seen[mac] {
-			seen[mac] = true
-			t.order = append(t.order, mac)
-		}
-		return mac
+	for _, b := range bridges {
+		t.bridges[b] = true
 	}
 	for _, l := range d.Leases {
-		m := add(l.MAC)
-		t.leases[m] = append(t.leases[m], l)
-	}
-	for _, a := range d.ARP {
-		m := add(a.MAC)
-		t.arp[m] = append(t.arp[m], a)
+		m := strings.ToUpper(l.MAC)
+		if prev, ok := t.names[m]; !ok || (prev.Status != "bound" && l.Status == "bound") {
+			t.names[m] = l
+		}
 	}
 	for _, h := range d.Hosts {
-		if h.Local {
+		m := strings.ToUpper(h.MAC)
+		if h.Local || m == "" || h.Port == "" || t.bridges[h.Port] {
 			continue
 		}
-		m := add(h.MAC)
+		if _, ok := t.hosts[m]; !ok {
+			t.hostMAC = append(t.hostMAC, m)
+		}
 		t.hosts[m] = append(t.hosts[m], h)
 	}
 	for _, w := range d.Wifi {
-		m := add(w.MAC)
+		m := strings.ToUpper(w.MAC)
 		if _, ok := t.wifi[m]; !ok {
 			t.wifi[m] = w
 		}
@@ -68,90 +65,105 @@ func indexClientTables(d routeros.ClientData) clientTables {
 	for _, v := range d.VLANs {
 		t.vlans[v.Name] = v.ID
 	}
+	for _, s := range d.DHCPServers {
+		t.servers[s.Name] = s.Interface
+	}
 	return t
 }
 
-// mergeClients joins the router tables by MAC into connected-client rows.
-// Named rows come first (by name, case-insensitive), then unnamed rows by IP.
-func mergeClients(d routeros.ClientData, wireless []string) []clientRow {
-	t := indexClientTables(d)
+// mergeClients builds the connected-client rows. Bound DHCP leases are the
+// primary source; alive ARP entries add static-IP clients that are on a bridge
+// port (current or remembered) or in the Wi-Fi registration table. The
+// interface is the Wi-Fi interface, else the current bridge port, else the
+// remembered port, else empty; it is never a bridge nor the ARP interface.
+// bridges are the names of /interface entries of type bridge.
+//
+// It also returns the current bridge port of every MAC with a usable host
+// entry, for the caller to remember. Named rows come first (by name,
+// case-insensitive), then unnamed rows by IP.
+func mergeClients(d routeros.ClientData, wireless, bridges []string,
+	remembered map[string]PortSeen) ([]clientRow, map[string]string) {
+	t := indexClientTables(d, bridges)
 	isAP := make(map[string]bool, len(wireless))
 	for _, n := range wireless {
 		isAP[n] = true
 	}
 	rows := []clientRow{}
-	for _, mac := range t.order {
-		if r, ok := t.row(mac); ok {
-			r.Wireless = r.Wireless || isAP[r.Interface]
-			rows = append(rows, r)
+	vlanOf := map[string]int{}
+	listed := map[string]bool{}
+	leaseIP := map[string]bool{}
+	add := func(r clientRow) {
+		if wifi, ok := t.wifi[r.MAC]; ok {
+			r.Interface, r.SSID, r.Wireless = wifi.Interface, wifi.SSID, true
+		} else if hs := t.hosts[r.MAC]; len(hs) > 0 {
+			r.Interface = pickHost(hs, r.VLAN).Port
+		} else if p, ok := remembered[r.MAC]; ok && !t.bridges[p.Port] {
+			r.Interface = p.Port
 		}
+		r.Wireless = r.Wireless || isAP[r.Interface]
+		listed[r.MAC] = true
+		vlanOf[r.MAC] = r.VLAN
+		rows = append(rows, r)
+	}
+
+	for _, l := range d.Leases {
+		if l.Status == "bound" && l.Address != "" {
+			leaseIP[l.Address] = true
+		}
+	}
+	for _, l := range d.Leases {
+		mac := strings.ToUpper(l.MAC)
+		if l.Status != "bound" || l.Address == "" || mac == "" || listed[mac] {
+			continue
+		}
+		add(clientRow{MAC: mac, IP: l.Address, Name: leaseName(l), VLAN: t.vlans[t.servers[l.Server]]})
+	}
+	for _, a := range d.ARP {
+		mac := strings.ToUpper(a.MAC)
+		if mac == "" || listed[mac] || leaseIP[a.Address] || a.Address == "" || !arpAlive(a) {
+			continue
+		}
+		_, onWifi := t.wifi[mac]
+		p, haveRemembered := remembered[mac]
+		haveRemembered = haveRemembered && p.Port != "" && !t.bridges[p.Port]
+		if !onWifi && len(t.hosts[mac]) == 0 && !haveRemembered {
+			continue
+		}
+		add(clientRow{MAC: mac, IP: a.Address, Name: leaseName(t.names[mac]), VLAN: t.vlans[a.Interface]})
 	}
 	sortClientRows(rows)
-	return rows
+
+	ports := make(map[string]string, len(t.hostMAC))
+	for _, mac := range t.hostMAC {
+		ports[mac] = pickHost(t.hosts[mac], vlanOf[mac]).Port
+	}
+	return rows, ports
 }
 
-// row builds the row for mac, reporting false when it is not connected.
-func (t clientTables) row(mac string) (clientRow, bool) {
-	lease, haveLease := pickLease(t.leases[mac])
-	ip := ""
-	if haveLease && lease.Status == "bound" {
-		ip = lease.Address
+// leaseName is the lease comment, else its host name.
+func leaseName(l routeros.Lease) string {
+	if l.Comment != "" {
+		return l.Comment
 	}
-	arp, haveARP := pickARP(t.arp[mac], ip)
-	if ip == "" && haveARP {
-		ip = arp.Address
-	}
-	if ip == "" {
-		return clientRow{}, false
-	}
-	wifi, onWifi := t.wifi[mac]
-	hosts := t.hosts[mac]
-	if len(hosts) == 0 && !onWifi && !(haveLease && haveARP && arpAlive(arp)) {
-		return clientRow{}, false
-	}
-
-	r := clientRow{MAC: mac, IP: ip, Name: lease.Comment}
-	if r.Name == "" {
-		r.Name = lease.HostName
-	}
-	if haveARP {
-		r.VLAN = t.vlans[arp.Interface]
-	}
-	switch {
-	case onWifi:
-		r.Interface, r.SSID, r.Wireless = wifi.Interface, wifi.SSID, true
-	case len(hosts) > 0:
-		r.Interface = pickHost(hosts, r.VLAN).Port
-	case haveARP:
-		r.Interface = arp.Interface
-	}
-	return r, true
+	return l.HostName
 }
 
-// pickLease prefers a bound lease, else the first one.
-func pickLease(ls []routeros.Lease) (routeros.Lease, bool) {
-	for _, l := range ls {
-		if l.Status == "bound" {
-			return l, true
+// updateClientPorts records the current bridge ports as seen today and drops
+// entries last seen before cutoff.
+func updateClientPorts(ports map[string]PortSeen, cur map[string]string, today, cutoff string) {
+	for mac, p := range cur {
+		ports[mac] = PortSeen{Port: p, Day: today}
+	}
+	pruneClientPorts(ports, cutoff)
+}
+
+// pruneClientPorts drops ports last seen before cutoff.
+func pruneClientPorts(ports map[string]PortSeen, cutoff string) {
+	for mac, p := range ports {
+		if p.Day < cutoff {
+			delete(ports, mac)
 		}
 	}
-	if len(ls) == 0 {
-		return routeros.Lease{}, false
-	}
-	return ls[0], true
-}
-
-// pickARP prefers the entry for ip, else the first one.
-func pickARP(as []routeros.ARPEntry, ip string) (routeros.ARPEntry, bool) {
-	for _, a := range as {
-		if ip != "" && a.Address == ip {
-			return a, true
-		}
-	}
-	if len(as) == 0 {
-		return routeros.ARPEntry{}, false
-	}
-	return as[0], true
 }
 
 func arpAlive(a routeros.ARPEntry) bool {
@@ -258,9 +270,11 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 // clients' daily buckets and stores the client views in the snapshot. The
 // first fetch after start and the first after a router reboot are baseline
 // only. Must be called with c.st.mu held.
-func (c *Collector) applyClients(now time.Time, cutoff string, cd routeros.ClientData) {
+func (c *Collector) applyClients(now time.Time, cutoff string, cd routeros.ClientData, bridges []string) {
 	st := c.st
-	rows := mergeClients(cd, st.p.Settings.WirelessInterfaces)
+	pruneClientPorts(st.p.ClientPorts, cutoff) // an expired port is not used
+	rows, ports := mergeClients(cd, st.p.Settings.WirelessInterfaces, bridges, st.p.ClientPorts)
+	updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff)
 	ipToMAC := make(map[string]string, len(rows))
 	for _, r := range rows {
 		ipToMAC[r.IP] = r.MAC

@@ -42,11 +42,21 @@ type Persisted struct {
 	// the client's point of view (Rx = download to the client).
 	ClientDaily map[string]map[string]Bytes `json:"clientDaily,omitempty"`
 
+	// ClientPorts is the last bridge port seen per client MAC. It keeps the
+	// interface of an idle client whose bridge host entry has aged out.
+	ClientPorts map[string]PortSeen `json:"clientPorts,omitempty"`
+
 	// LastUptimeSeconds is the router uptime at the last poll and CountersAt
 	// the time LastCounters was recorded; together they let a restarted
 	// process detect that the router rebooted while it was down.
 	LastUptimeSeconds int64     `json:"lastUptimeSeconds,omitempty"`
 	CountersAt        time.Time `json:"countersAt,omitempty"`
+}
+
+// PortSeen is a bridge port and the day ("2006-01-02") it was last seen.
+type PortSeen struct {
+	Port string `json:"port"`
+	Day  string `json:"day"`
 }
 
 // IfaceView is one row of the network page.
@@ -118,6 +128,7 @@ func emptyPersisted() Persisted {
 		Daily:        map[string]map[string]Bytes{},
 		LastCounters: map[string]Bytes{},
 		ClientDaily:  map[string]map[string]Bytes{},
+		ClientPorts:  map[string]PortSeen{},
 	}
 }
 
@@ -227,12 +238,21 @@ func (s *State) Export() Persisted {
 		Daily:        copyDaily(s.p.Daily),
 		LastCounters: make(map[string]Bytes, len(s.p.LastCounters)),
 		ClientDaily:  copyDaily(s.p.ClientDaily),
+		ClientPorts:  copyPorts(s.p.ClientPorts),
 
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
 	}
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
+	}
+	return out
+}
+
+func copyPorts(in map[string]PortSeen) map[string]PortSeen {
+	out := make(map[string]PortSeen, len(in))
+	for k, p := range in {
+		out[k] = p
 	}
 	return out
 }
@@ -260,6 +280,7 @@ func (s *State) Import(p Persisted) {
 	if p.ClientDaily == nil {
 		p.ClientDaily = map[string]map[string]Bytes{}
 	}
+	p.ClientPorts = copyPorts(p.ClientPorts) // never nil; not aliased with the caller
 	fillNilDays(p.Daily)
 	fillNilDays(p.ClientDaily)
 	if p.Version == 0 {

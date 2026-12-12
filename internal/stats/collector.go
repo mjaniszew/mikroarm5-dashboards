@@ -128,8 +128,12 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 
 	views := make([]IfaceView, 0, len(ifaces))
 	seen := make([]string, 0, len(ifaces))
+	var bridges []string
 	for _, in := range ifaces {
 		seen = append(seen, in.Name)
+		if in.Type == "bridge" {
+			bridges = append(bridges, in.Name)
+		}
 		v := IfaceView{Name: in.Name, Type: in.Type, Running: in.Running, Physical: in.Physical()}
 
 		// Baseline rules: an interface with no previous counter is baseline only
@@ -231,7 +235,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		st.snap.Clients, st.snap.ClientsAt = prev.Clients, prev.ClientsAt
 		st.snap.ClientsError = cErr.Error()
 	} else {
-		c.applyClients(now, cutoff, cd)
+		c.applyClients(now, cutoff, cd, bridges)
 	}
 	c.prevTick = now
 	c.prevUptime = res.Uptime

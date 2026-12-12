@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/storage"
 )
 
 type stubClient struct {
@@ -651,7 +652,7 @@ func TestClientsPruneAndHistory(t *testing.T) {
 	// BB:02 comes back with its history
 	cd := clientA(0, 0)
 	cd.Hosts = append(cd.Hosts, routeros.BridgeHost{MAC: "BB:02", Port: "ether2", VID: 1})
-	cd.ARP = []routeros.ARPEntry{{MAC: "BB:02", Address: "12.0.1.20", Interface: "lan_bridge"}}
+	cd.ARP = []routeros.ARPEntry{{MAC: "BB:02", Address: "12.0.1.20", Interface: "lan_bridge", Status: "reachable", Complete: true}}
 	e.c.setClients(cd, nil)
 	if v := findClient(t, e.tick(t, 5*time.Second), "BB:02"); v.Rx30d != 7 || v.Tx30d != 3 {
 		t.Fatalf("%+v", v)
@@ -708,5 +709,88 @@ func TestClientsRouterReboot(t *testing.T) {
 	e.tick(t, 5*time.Second)
 	if b := clientDay(e, "AA:01", 0); b != (Bytes{Rx: 1170, Tx: 250}) {
 		t.Fatalf("after reboot %+v", b)
+	}
+}
+
+// watchTick is the Apple Watch behind the AP on ether3_ap. With host set its
+// bridge host entry is present; otherwise only a stray entry on the bridge
+// itself is.
+func watchTick(host string) routeros.ClientData {
+	d := routeros.ClientData{
+		Leases:      []routeros.Lease{{MAC: "WA:01", Address: "12.0.1.243", HostName: "Watch", Status: "bound", Server: "default_lan_dhcp"}},
+		DHCPServers: []routeros.DHCPServer{{Name: "default_lan_dhcp", Interface: "lan_bridge"}},
+		ARP:         []routeros.ARPEntry{{MAC: "WA:01", Address: "12.0.1.243", Interface: "lan_bridge", Status: "stale", Complete: true}},
+		Hosts:       []routeros.BridgeHost{{MAC: "WA:01", Port: "lan_bridge", VID: 1}},
+	}
+	if host != "" {
+		d.Hosts = append(d.Hosts, routeros.BridgeHost{MAC: "WA:01", Port: host, VID: 1})
+	}
+	return d
+}
+
+func TestClientsRememberedPortAcrossTicks(t *testing.T) {
+	e := newEnv(t, eth(0, 0), routeros.Interface{Name: "lan_bridge", Type: "bridge", Running: true})
+	e.st.SetSettings(SettingsInput{Wireless: ptr("ether3_ap")})
+	want := ClientView{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", Wireless: true}
+
+	e.c.setClients(watchTick("ether3_ap"), nil)
+	if v := findClient(t, e.tick(t, 0), "WA:01"); v != want {
+		t.Fatalf("tick 1 %+v", v)
+	}
+	e.c.setClients(watchTick(""), nil)
+	if v := findClient(t, e.tick(t, 5*time.Second), "WA:01"); v != want {
+		t.Fatalf("tick 2 %+v", v)
+	}
+	today := e.now.Format("2006-01-02")
+	if p := e.st.Export().ClientPorts; !reflect.DeepEqual(p, map[string]PortSeen{"WA:01": {Port: "ether3_ap", Day: today}}) {
+		t.Fatalf("ports %v", p)
+	}
+
+	// survives a restart (Export -> Import) with no host entry
+	dir := t.TempDir()
+	if err := storage.Save(dir, e.st.Export()); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	e2 := newEnv(t, eth(0, 0), routeros.Interface{Name: "lan_bridge", Type: "bridge", Running: true})
+	e2.now = e.now
+	e2.st.Import(loaded)
+	e2.c.setClients(watchTick(""), nil)
+	if v := findClient(t, e2.tick(t, time.Minute), "WA:01"); v != want {
+		t.Fatalf("after restart %+v", v)
+	}
+
+	// the device moves to a wired port: remembered port follows
+	e2.c.setClients(watchTick("ether2"), nil)
+	v := findClient(t, e2.tick(t, 5*time.Second), "WA:01")
+	if v.Interface != "ether2" || v.Wireless {
+		t.Fatalf("moved %+v", v)
+	}
+	if p := e2.st.Export().ClientPorts["WA:01"]; p.Port != "ether2" {
+		t.Fatalf("port %+v", p)
+	}
+
+	// not seen for 30 days: forgotten
+	e2.c.setClients(watchTick(""), nil)
+	v = findClient(t, e2.tick(t, 30*24*time.Hour), "WA:01")
+	if v.Interface != "" || v.Wireless {
+		t.Fatalf("after 30 days %+v", v)
+	}
+	if p := e2.st.Export().ClientPorts; len(p) != 0 {
+		t.Fatalf("ports not pruned %v", p)
+	}
+}
+
+func TestClientsPortsKeptOnFailure(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setClients(watchTick("ether3_ap"), nil)
+	e.tick(t, 0)
+	e.c.setClients(routeros.ClientData{}, errors.New("down"))
+	e.tick(t, 31*24*time.Hour)
+	if p := e.st.Export().ClientPorts; len(p) != 1 {
+		t.Fatalf("ports changed on failed poll %v", p)
 	}
 }

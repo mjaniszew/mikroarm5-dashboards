@@ -199,9 +199,44 @@ func TestImportOldJSONWithoutClientFields(t *testing.T) {
 	if e.ClientDaily == nil || len(e.ClientDaily) != 0 || e.Settings.WirelessInterfaces != nil {
 		t.Fatalf("%+v", e)
 	}
+	if e.ClientPorts == nil || len(e.ClientPorts) != 0 {
+		t.Fatalf("client ports %+v", e.ClientPorts)
+	}
 	st.Import(Persisted{ClientDaily: map[string]map[string]Bytes{"AA": nil}})
 	if st.Export().ClientDaily["AA"] == nil {
 		t.Fatal("nil day map kept")
+	}
+}
+
+func TestExportImportClientPorts(t *testing.T) {
+	st := NewState()
+	st.mu.Lock()
+	st.p.ClientPorts["AA:01"] = PortSeen{Port: "ether3_ap", Day: "2026-12-11"}
+	st.mu.Unlock()
+
+	exp := st.Export()
+	exp.ClientPorts["AA:01"] = PortSeen{Port: "x"}
+	exp.ClientPorts["BB"] = PortSeen{}
+	if p := st.Export().ClientPorts; len(p) != 1 || p["AA:01"].Port != "ether3_ap" {
+		t.Fatalf("export aliases state: %v", p)
+	}
+
+	dir := t.TempDir()
+	if err := storage.Save(dir, st.Export()); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st2 := NewState()
+	st2.Import(loaded)
+	if !reflect.DeepEqual(st.Export(), st2.Export()) {
+		t.Fatalf("round trip mismatch:\n%+v\n%+v", st.Export(), st2.Export())
+	}
+	loaded.ClientPorts["CC"] = PortSeen{}
+	if _, ok := st2.Export().ClientPorts["CC"]; ok {
+		t.Fatal("import aliases input")
 	}
 }
 

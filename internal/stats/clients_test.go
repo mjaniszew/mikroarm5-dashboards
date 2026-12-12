@@ -7,15 +7,32 @@ import (
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 )
 
+var testServers = []routeros.DHCPServer{
+	{Name: "default_lan_dhcp", Interface: "lan_bridge"},
+	{Name: "sec_lan_dhcp", Interface: "vlan10"},
+	{Name: "iot_lan_dhcp", Interface: "vlan20"},
+}
+
+var testVLANs = []routeros.VLAN{{Name: "vlan10", ID: 10}, {Name: "vlan20", ID: 20}}
+
+var testBridges = []string{"lan_bridge"}
+
+// merge runs mergeClients with the lan_bridge bridge and returns the rows.
+func merge(d routeros.ClientData, wireless []string, remembered map[string]PortSeen) []clientRow {
+	rows, _ := mergeClients(d, wireless, testBridges, remembered)
+	return rows
+}
+
 func mergeFixture() routeros.ClientData {
 	return routeros.ClientData{
 		Leases: []routeros.Lease{
-			{MAC: "AA:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound"},
-			{MAC: "AA:02", Address: "12.0.10.20", HostName: "phone", Comment: "Kasia phone", Status: "bound"},
-			{MAC: "AA:03", Address: "12.0.1.30", HostName: "printer", Status: "waiting"}, // not connected anywhere
-			{MAC: "AA:06", Address: "12.0.20.5", HostName: "plug", Status: "bound"},
-			{MAC: "AA:08", Address: "12.0.1.80", Status: "bound"},
+			{MAC: "AA:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound", Server: "default_lan_dhcp"},
+			{MAC: "AA:02", Address: "12.0.10.20", HostName: "phone", Comment: "Kasia phone", Status: "bound", Server: "sec_lan_dhcp"},
+			{MAC: "AA:03", Address: "12.0.1.30", HostName: "printer", Status: "waiting", Server: "default_lan_dhcp"}, // not connected anywhere
+			{MAC: "AA:06", Address: "12.0.20.5", HostName: "plug", Status: "bound", Server: "iot_lan_dhcp"},
+			{MAC: "AA:08", Address: "12.0.1.80", Status: "bound", Server: "default_lan_dhcp"},
 		},
+		DHCPServers: testServers,
 		ARP: []routeros.ARPEntry{
 			{MAC: "AA:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "reachable", Complete: true},
 			{MAC: "AA:02", Address: "12.0.10.20", Interface: "vlan10", Status: "stale", Complete: true},
@@ -37,11 +54,11 @@ func mergeFixture() routeros.ClientData {
 }
 
 func TestMergeClients(t *testing.T) {
-	got := mergeClients(mergeFixture(), []string{"ether3_ap"})
+	got := merge(mergeFixture(), []string{"ether3_ap"}, nil)
 	want := []clientRow{
 		{MAC: "AA:02", Name: "Kasia phone", IP: "12.0.10.20", Interface: "ether3_ap", VLAN: 10, Wireless: true},
 		{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether2"},
-		{MAC: "AA:06", Name: "plug", IP: "12.0.20.5", Interface: "vlan20", VLAN: 20},
+		{MAC: "AA:06", Name: "plug", IP: "12.0.20.5", VLAN: 20},
 		{MAC: "AA:07", IP: "12.0.1.77", Interface: "ether3_ap", Wireless: true},
 		{MAC: "AA:08", IP: "12.0.1.80", Interface: "wifi1", SSID: "HomeNet", Wireless: true},
 	}
@@ -51,7 +68,7 @@ func TestMergeClients(t *testing.T) {
 }
 
 func TestMergeClientsNoWirelessSetting(t *testing.T) {
-	got := mergeClients(mergeFixture(), nil)
+	got := merge(mergeFixture(), nil, nil)
 	wireless := map[string]bool{}
 	for _, r := range got {
 		wireless[r.MAC] = r.Wireless
@@ -66,7 +83,7 @@ func TestMergeClientsMACCase(t *testing.T) {
 		Leases: []routeros.Lease{{MAC: "aa:0b", Address: "12.0.1.11", HostName: "tab", Status: "bound"}},
 		Hosts:  []routeros.BridgeHost{{MAC: "AA:0B", Port: "ether2", VID: 1}},
 	}
-	got := mergeClients(d, nil)
+	got := merge(d, nil, nil)
 	want := []clientRow{{MAC: "AA:0B", Name: "tab", IP: "12.0.1.11", Interface: "ether2"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
@@ -78,7 +95,7 @@ func TestMergeClientsBoundLeaseWinsOverARP(t *testing.T) {
 		Leases: []routeros.Lease{{MAC: "AA:01", Address: "12.0.1.50", HostName: "pc", Status: "bound"}},
 		ARP:    []routeros.ARPEntry{{MAC: "AA:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "reachable", Complete: true}},
 	}
-	got := mergeClients(d, nil)
+	got := merge(d, nil, nil)
 	if len(got) != 1 || got[0].IP != "12.0.1.50" || got[0].Name != "pc" {
 		t.Fatalf("%+v", got)
 	}
@@ -88,9 +105,10 @@ func TestMergeClientsWaitingLeaseUsesARPAddress(t *testing.T) {
 	d := routeros.ClientData{
 		Leases: []routeros.Lease{{MAC: "AA:01", Address: "12.0.1.50", HostName: "pc", Status: "waiting"}},
 		ARP:    []routeros.ARPEntry{{MAC: "AA:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "stale", Complete: true}},
+		Hosts:  []routeros.BridgeHost{{MAC: "AA:01", Port: "ether2", VID: 1}},
 	}
-	got := mergeClients(d, nil)
-	want := []clientRow{{MAC: "AA:01", Name: "pc", IP: "12.0.1.10", Interface: "lan_bridge"}}
+	got := merge(d, nil, nil)
+	want := []clientRow{{MAC: "AA:01", Name: "pc", IP: "12.0.1.10", Interface: "ether2"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
@@ -104,18 +122,25 @@ func TestMergeClientsLowestVID(t *testing.T) {
 			{MAC: "AA:01", Port: "ether5", VID: 5},
 		},
 	}
-	got := mergeClients(d, nil)
+	got := merge(d, nil, nil)
 	if len(got) != 1 || got[0].Interface != "ether5" || got[0].VLAN != 0 {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestMergeClientsIncompleteARPNotConnected(t *testing.T) {
+func TestMergeClientsIncompleteARP(t *testing.T) {
+	// A bound lease is listed regardless of ARP; an ARP-only entry that is
+	// not complete is not.
 	d := routeros.ClientData{
 		Leases: []routeros.Lease{{MAC: "AA:01", Address: "12.0.1.10", Status: "bound"}},
-		ARP:    []routeros.ARPEntry{{MAC: "AA:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "failed"}},
+		ARP: []routeros.ARPEntry{
+			{MAC: "AA:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "failed"},
+			{MAC: "AA:02", Address: "12.0.1.20", Interface: "lan_bridge", Status: "failed"},
+		},
+		Hosts: []routeros.BridgeHost{{MAC: "AA:02", Port: "ether2", VID: 1}},
 	}
-	if got := mergeClients(d, nil); len(got) != 0 {
+	want := []clientRow{{MAC: "AA:01", IP: "12.0.1.10"}}
+	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -124,13 +149,13 @@ func TestMergeClientsSortUnnamedByNumericIP(t *testing.T) {
 	d := routeros.ClientData{
 		Hosts: []routeros.BridgeHost{{MAC: "AA:01", Port: "e"}, {MAC: "AA:02", Port: "e"}, {MAC: "AA:03", Port: "e"}},
 		ARP: []routeros.ARPEntry{
-			{MAC: "AA:01", Address: "12.0.1.100"},
-			{MAC: "AA:02", Address: "12.0.1.9"},
-			{MAC: "AA:03", Address: "12.0.1.20"},
+			{MAC: "AA:01", Address: "12.0.1.100", Status: "reachable", Complete: true},
+			{MAC: "AA:02", Address: "12.0.1.9", Status: "reachable", Complete: true},
+			{MAC: "AA:03", Address: "12.0.1.20", Status: "reachable", Complete: true},
 		},
 		Leases: []routeros.Lease{{MAC: "AA:03", Address: "12.0.1.20", HostName: "Zed", Status: "bound"}},
 	}
-	got := mergeClients(d, nil)
+	got := merge(d, nil, nil)
 	var ips []string
 	for _, r := range got {
 		ips = append(ips, r.IP)
@@ -141,9 +166,156 @@ func TestMergeClientsSortUnnamedByNumericIP(t *testing.T) {
 }
 
 func TestMergeClientsEmpty(t *testing.T) {
-	got := mergeClients(routeros.ClientData{}, nil)
+	got := merge(routeros.ClientData{}, nil, nil)
 	if got == nil || len(got) != 0 {
 		t.Fatalf("%#v", got)
+	}
+}
+
+// watchData is the real-router bug: the Apple Watch has a bound lease and a
+// stale ARP entry on lan_bridge, but its bridge host entry has aged out.
+func watchData() routeros.ClientData {
+	return routeros.ClientData{
+		Leases:      []routeros.Lease{{MAC: "WA:01", Address: "12.0.1.243", HostName: "Watch", Status: "bound", Server: "default_lan_dhcp"}},
+		DHCPServers: testServers,
+		VLANs:       testVLANs,
+		ARP:         []routeros.ARPEntry{{MAC: "WA:01", Address: "12.0.1.243", Interface: "lan_bridge", Status: "stale", Complete: true}},
+	}
+}
+
+func TestMergeClientsWatchRememberedPort(t *testing.T) {
+	rem := map[string]PortSeen{"WA:01": {Port: "ether3_ap", Day: "2026-12-10"}}
+	got := merge(watchData(), []string{"ether3_ap"}, rem)
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", Wireless: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsWatchNothingRemembered(t *testing.T) {
+	got := merge(watchData(), []string{"ether3_ap"}, nil)
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsIgnoresBridgePorts(t *testing.T) {
+	d := watchData()
+	d.Hosts = []routeros.BridgeHost{{MAC: "WA:01", Port: "lan_bridge", VID: 1}}
+	rem := map[string]PortSeen{"WA:01": {Port: "ether3_ap", Day: "2026-12-10"}}
+	rows, ports := mergeClients(d, []string{"ether3_ap"}, testBridges, rem)
+	if len(rows) != 1 || rows[0].Interface != "ether3_ap" || !rows[0].Wireless {
+		t.Fatalf("rows %+v", rows)
+	}
+	if len(ports) != 0 {
+		t.Fatalf("bridge port reported as current: %v", ports)
+	}
+	// a remembered bridge name (old state) is ignored too
+	rows = merge(watchData(), nil, map[string]PortSeen{"WA:01": {Port: "lan_bridge"}})
+	if rows[0].Interface != "" {
+		t.Fatalf("rows %+v", rows)
+	}
+}
+
+func TestMergeClientsStaticARPWithHost(t *testing.T) {
+	d := routeros.ClientData{
+		VLANs: testVLANs,
+		ARP:   []routeros.ARPEntry{{MAC: "ST:01", Address: "12.0.10.5", Interface: "vlan10", Status: "reachable", Complete: true}},
+		Hosts: []routeros.BridgeHost{{MAC: "ST:01", Port: "ether4", VID: 1}, {MAC: "ST:01", Port: "ether5", VID: 10}},
+	}
+	got := merge(d, nil, nil)
+	want := []clientRow{{MAC: "ST:01", IP: "12.0.10.5", Interface: "ether5", VLAN: 10}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	// remembered port is enough as well
+	d.Hosts = nil
+	got = merge(d, nil, map[string]PortSeen{"ST:01": {Port: "ether4"}})
+	want[0].Interface = "ether4"
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("remembered: got %+v", got)
+	}
+}
+
+func TestMergeClientsARPSameIPAsLeaseNotDuplicated(t *testing.T) {
+	d := watchData()
+	d.ARP = append(d.ARP,
+		routeros.ARPEntry{MAC: "XX:99", Address: "12.0.1.243", Interface: "lan_bridge", Status: "reachable", Complete: true},
+		routeros.ARPEntry{MAC: "WA:01", Address: "12.0.1.200", Interface: "lan_bridge", Status: "reachable", Complete: true})
+	d.Hosts = []routeros.BridgeHost{{MAC: "XX:99", Port: "ether2", VID: 1}, {MAC: "WA:01", Port: "ether3_ap", VID: 1}}
+	got := merge(d, nil, nil)
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsWANGatewayExcluded(t *testing.T) {
+	d := routeros.ClientData{
+		ARP: []routeros.ARPEntry{{MAC: "GW:01", Address: "192.168.0.1", Interface: "lte1", Status: "reachable", Complete: true}},
+	}
+	if got := merge(d, nil, nil); len(got) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsVLANFromLeaseServer(t *testing.T) {
+	d := routeros.ClientData{
+		Leases:      []routeros.Lease{{MAC: "AA:10", Address: "12.0.10.9", HostName: "tv", Status: "bound", Server: "sec_lan_dhcp"}},
+		DHCPServers: testServers,
+		VLANs:       testVLANs,
+	}
+	want := []clientRow{{MAC: "AA:10", Name: "tv", IP: "12.0.10.9", VLAN: 10}}
+	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsBoundLeaseAlone(t *testing.T) {
+	d := routeros.ClientData{
+		Leases: []routeros.Lease{{MAC: "AA:11", Address: "12.0.1.9", Comment: "NAS", HostName: "nas", Status: "bound", Server: "default_lan_dhcp"}},
+	}
+	want := []clientRow{{MAC: "AA:11", Name: "NAS", IP: "12.0.1.9"}}
+	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestMergeClientsCurrentPorts(t *testing.T) {
+	d := routeros.ClientData{
+		Leases:      []routeros.Lease{{MAC: "AA:02", Address: "12.0.10.20", Status: "bound", Server: "sec_lan_dhcp"}},
+		DHCPServers: testServers,
+		VLANs:       testVLANs,
+		Hosts: []routeros.BridgeHost{
+			{MAC: "AA:02", Port: "ether4", VID: 1},
+			{MAC: "AA:02", Port: "ether3_ap", VID: 10},
+			{MAC: "SW:01", Port: "ether5", VID: 1},
+			{MAC: "RT:01", Port: "ether2", Local: true},
+			{MAC: "BR:01", Port: "lan_bridge"},
+		},
+	}
+	_, ports := mergeClients(d, nil, testBridges, nil)
+	want := map[string]string{"AA:02": "ether3_ap", "SW:01": "ether5"}
+	if !reflect.DeepEqual(ports, want) {
+		t.Fatalf("ports %v", ports)
+	}
+}
+
+func TestUpdateClientPorts(t *testing.T) {
+	ports := map[string]PortSeen{
+		"AA:01": {Port: "ether2", Day: "2026-11-01"},
+		"AA:02": {Port: "ether4", Day: "2026-11-13"}, // exactly 30 days incl. today: kept
+		"AA:03": {Port: "ether4", Day: "2026-11-12"}, // older: pruned
+	}
+	updateClientPorts(ports, map[string]string{"AA:01": "ether3_ap", "AA:04": "ether5"}, "2026-12-12", "2026-11-13")
+	want := map[string]PortSeen{
+		"AA:01": {Port: "ether3_ap", Day: "2026-12-12"},
+		"AA:02": {Port: "ether4", Day: "2026-11-13"},
+		"AA:04": {Port: "ether5", Day: "2026-12-12"},
+	}
+	if !reflect.DeepEqual(ports, want) {
+		t.Fatalf("ports %v", ports)
 	}
 }
 
