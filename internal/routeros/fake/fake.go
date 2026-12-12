@@ -3,6 +3,7 @@ package fake
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -25,6 +26,85 @@ type Resource struct {
 	Uptime, Version, Board, Arch         string
 }
 
+// WifiReg is one fake Wi-Fi registration table entry.
+type WifiReg struct{ MAC, Interface, SSID string }
+
+// conn is one fake connection-tracking entry.
+type conn struct {
+	id, src, replySrc string
+	orig, repl        uint64
+}
+
+// Static client tables mirroring a real hEX S: lan_bridge with vlan10/vlan20,
+// an AP on ether3_ap and a managed switch on ether5_sw.
+var (
+	fakeLeases = []map[string]string{
+		lease("*34", "02:00:00:00:00:01", "12.0.1.251", "phone", "", "bound"),
+		lease("*39", "02:00:00:00:00:02", "12.0.1.249", "pihole", "", "bound"),
+		lease("*3D", "02:00:00:00:00:05", "12.0.10.250", "laptop", "Work laptop", "bound"),
+		lease("*40", "02:00:00:00:00:03", "12.0.10.247", "tablet", "", "bound"),
+		lease("*3A", "02:00:00:00:00:06", "12.0.20.254", "iot-plug", "", "bound"),
+		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting"),
+	}
+	fakeARP = []map[string]string{
+		arp("*1", "02:00:00:00:00:01", "12.0.1.251", "lan_bridge", "reachable", true),
+		arp("*2", "02:00:00:00:00:02", "12.0.1.249", "lan_bridge", "stale", true),
+		arp("*3", "02:00:00:00:00:05", "12.0.10.250", "vlan10", "reachable", true),
+		arp("*4", "02:00:00:00:00:03", "12.0.10.247", "vlan10", "stale", true),
+		arp("*5", "02:00:00:00:00:06", "12.0.20.254", "vlan20", "delay", true),
+		arp("*6", "02:00:00:00:00:0A", "192.168.0.1", "lte1", "stale", true),
+		arp("*7", "", "12.0.1.247", "lan_bridge", "failed", false),
+	}
+	fakeHosts = []map[string]string{
+		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
+		host("*79", "02:00:00:00:00:FE", "lan_bridge", "1", true),
+		host("*69", "02:00:00:00:00:FD", "ether3_ap", "1", true),
+		host("*72", "02:00:00:00:00:04", "ether5_sw", "1", false),
+		host("*64", "02:00:00:00:00:01", "ether3_ap", "1", false),
+		host("*61", "02:00:00:00:00:03", "ether3_ap", "10", false),
+		host("*63", "02:00:00:00:00:02", "ether2_pihole", "1", false),
+		host("*5F", "02:00:00:00:00:05", "ether4_sw", "1", false),
+		host("*6B", "02:00:00:00:00:05", "ether4_sw", "10", false),
+		host("*66", "02:00:00:00:00:06", "ether4_sw", "20", false),
+	}
+	fakeVLANs = []map[string]string{
+		{".id": "*A", "name": "vlan10", "vlan-id": "10"},
+		{".id": "*B", "name": "vlan20", "vlan-id": "20"},
+	}
+)
+
+func lease(id, mac, addr, host, comment, status string) map[string]string {
+	m := map[string]string{".id": id, "mac-address": mac, "address": addr, "status": status, "disabled": "false"}
+	if status == "bound" {
+		m["active-mac-address"], m["active-address"] = mac, addr
+	}
+	if host != "" {
+		m["host-name"] = host
+	}
+	if comment != "" {
+		m["comment"] = comment
+	}
+	return m
+}
+
+func arp(id, mac, addr, iface, status string, complete bool) map[string]string {
+	m := map[string]string{".id": id, "address": addr, "interface": iface, "status": status,
+		"complete": strconv.FormatBool(complete), "invalid": "false", "disabled": "false"}
+	if mac != "" {
+		m["mac-address"] = mac
+	}
+	return m
+}
+
+func host(id, mac, port, vid string, local bool) map[string]string {
+	m := map[string]string{".id": id, "mac-address": mac, "on-interface": port, "interface": port,
+		"local": strconv.FormatBool(local), "invalid": "false", "disabled": "false"}
+	if vid != "" {
+		m["vid"] = vid
+	}
+	return m
+}
+
 // Router is an http.Handler emulating the RouterOS REST API.
 type Router struct {
 	User, Password string
@@ -35,6 +115,9 @@ type Router struct {
 	ifaces   []Iface
 	identity string
 	failNext []int
+	wifi     []WifiReg
+	conns    []conn
+	nextConn int
 }
 
 // New returns a Router with data resembling a real hEX S.
@@ -50,6 +133,15 @@ func New() *Router {
 		},
 		temp:     &t,
 		identity: "hEXer",
+		conns: []conn{
+			{id: "*9B", src: "12.0.10.250:52100", replySrc: "160.79.104.10:443", orig: 867263, repl: 213386},
+			{id: "*9C", src: "12.0.1.251:40122", replySrc: "142.250.147.188:443", orig: 4902, repl: 9467},
+			{id: "*9D", src: "12.0.10.247:61000", replySrc: "57.144.112.141:443", orig: 14914, repl: 7238},
+			{id: "*9E", src: "12.0.20.254:51234", replySrc: "192.168.0.1:53", orig: 65, repl: 127},
+			{id: "*9F", src: "203.0.113.7:40000", replySrc: "12.0.1.249:443", orig: 1200, repl: 5400},
+			{id: "*A0", src: "12.0.1.249:5353", replySrc: "12.0.1.251:5353"},
+		},
+		nextConn: 0xA1,
 		ifaces: []Iface{
 			{Name: "ether2_pihole", Type: "ether", Running: true, Rx: 19505, Tx: 2489882},
 			{Name: "ether3_ap", Type: "ether", Running: true, Rx: 4373423, Tx: 13528573},
@@ -96,6 +188,13 @@ func (r *Router) SetHealthTemp(t *float64) {
 	r.temp = t
 }
 
+// SetWifi replaces the Wi-Fi registration table (empty by default).
+func (r *Router) SetWifi(list []WifiReg) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.wifi = append([]WifiReg(nil), list...)
+}
+
 // FailNext makes the next request (after auth) respond with status.
 // Calls queue up.
 func (r *Router) FailNext(status int) {
@@ -104,8 +203,9 @@ func (r *Router) FailNext(status int) {
 	r.failNext = append(r.failNext, status)
 }
 
-// Advance grows counters of running interfaces by plausible random amounts
-// and nudges CPU load and temperature.
+// Advance grows counters of running interfaces and connections by plausible
+// random amounts and nudges CPU load and temperature. A connection with no
+// bytes yet is replaced by a new one (new .id), as if it had closed.
 func (r *Router) Advance() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -115,6 +215,14 @@ func (r *Router) Advance() {
 		}
 		r.ifaces[i].Rx += uint64(rand.IntN(2_000_000))
 		r.ifaces[i].Tx += uint64(rand.IntN(500_000))
+	}
+	for i := range r.conns {
+		if r.conns[i].orig == 0 && r.conns[i].repl == 0 {
+			r.conns[i].id = fmt.Sprintf("*%X", r.nextConn)
+			r.nextConn++
+		}
+		r.conns[i].orig += 1 + uint64(rand.IntN(50_000))
+		r.conns[i].repl += 1 + uint64(rand.IntN(400_000))
 	}
 	r.res.CPULoad = rand.IntN(40)
 	if r.temp != nil {
@@ -169,6 +277,31 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		body = list
 	case "/rest/system/identity":
 		body = map[string]string{"name": r.identity}
+	case "/rest/ip/dhcp-server/lease":
+		body = fakeLeases
+	case "/rest/ip/arp":
+		body = fakeARP
+	case "/rest/interface/bridge/host":
+		body = fakeHosts
+	case "/rest/interface/vlan":
+		body = fakeVLANs
+	case "/rest/interface/wifi/registration-table":
+		list := make([]map[string]string, 0, len(r.wifi))
+		for i, x := range r.wifi {
+			list = append(list, map[string]string{
+				".id": "*" + strconv.Itoa(i+1), "mac-address": x.MAC, "interface": x.Interface, "ssid": x.SSID,
+			})
+		}
+		body = list
+	case "/rest/ip/firewall/connection":
+		list := make([]map[string]string, 0, len(r.conns))
+		for _, x := range r.conns {
+			list = append(list, map[string]string{
+				".id": x.id, "src-address": x.src, "reply-src-address": x.replySrc,
+				"orig-bytes": u64(x.orig), "repl-bytes": u64(x.repl),
+			})
+		}
+		body = list
 	default:
 		writeErr(w, http.StatusNotFound, "no such command")
 		return

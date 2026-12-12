@@ -49,3 +49,69 @@ func TestFakeRouter(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestFakeRouterClients(t *testing.T) {
+	f := fake.New()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	ctx := context.Background()
+
+	d, err := c.Clients(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arpIface := map[string]string{}
+	for _, a := range d.ARP {
+		if a.Complete && a.MAC != "" {
+			arpIface[a.MAC] = a.Interface
+		}
+	}
+	connected := 0
+	for _, ifc := range arpIface {
+		switch ifc {
+		case "lan_bridge", "vlan10", "vlan20":
+			connected++
+		}
+	}
+	if connected < 4 {
+		t.Errorf("connected-looking clients = %d, arp = %+v", connected, d.ARP)
+	}
+	behindAP := map[string]bool{}
+	for _, h := range d.Hosts {
+		if _, ok := arpIface[h.MAC]; ok && !h.Local && h.Port == "ether3_ap" {
+			behindAP[h.MAC] = true
+		}
+	}
+	if len(behindAP) != 2 {
+		t.Errorf("clients behind ether3_ap = %v", behindAP)
+	}
+	if len(d.Leases) == 0 || len(d.VLANs) != 2 || len(d.Wifi) != 0 || len(d.Conns) == 0 {
+		t.Errorf("unexpected data: %+v", d)
+	}
+
+	sum := func(d routeros.ClientData) (n uint64) {
+		for _, cn := range d.Conns {
+			n += cn.OrigBytes + cn.ReplBytes
+		}
+		return n
+	}
+	before := sum(d)
+	f.Advance()
+	d2, err := c.Clients(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum(d2) <= before {
+		t.Errorf("conn bytes did not grow: %d -> %d", before, sum(d2))
+	}
+
+	f.SetWifi([]fake.WifiReg{{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet"}})
+	d3, err := c.Clients(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d3.Wifi) != 1 || d3.Wifi[0] != (routeros.WifiReg{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet"}) {
+		t.Errorf("wifi = %+v", d3.Wifi)
+	}
+}
