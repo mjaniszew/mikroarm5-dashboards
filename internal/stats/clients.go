@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 )
@@ -251,4 +252,58 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 		}
 	}
 	return perMAC, next
+}
+
+// applyClients merges the client tables, credits connection deltas to the
+// clients' daily buckets and stores the client views in the snapshot. The
+// first fetch after start and the first after a router reboot are baseline
+// only. Must be called with c.st.mu held.
+func (c *Collector) applyClients(now time.Time, cutoff string, cd routeros.ClientData) {
+	st := c.st
+	rows := mergeClients(cd, st.p.Settings.WirelessInterfaces)
+	ipToMAC := make(map[string]string, len(rows))
+	for _, r := range rows {
+		ipToMAC[r.IP] = r.MAC
+	}
+	baseline := c.prevClientsTick.IsZero() || c.clientsReboot
+	perMAC, next := attribute(cd.Conns, c.lastConns, baseline, ipToMAC)
+
+	today := now.Format(dayFormat)
+	for mac, b := range perMAC {
+		days := st.p.ClientDaily[mac]
+		if days == nil {
+			days = map[string]Bytes{}
+			st.p.ClientDaily[mac] = days
+		}
+		d := days[today]
+		d.Rx += b.Rx
+		d.Tx += b.Tx
+		days[today] = d
+	}
+	pruneDaily(st.p.ClientDaily, cutoff)
+
+	var elapsed float64
+	if !baseline {
+		elapsed = now.Sub(c.prevClientsTick).Seconds()
+	}
+	views := make([]ClientView, 0, len(rows))
+	for _, r := range rows {
+		v := ClientView{MAC: r.MAC, Name: r.Name, IP: r.IP, Interface: r.Interface,
+			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless}
+		if b := perMAC[r.MAC]; elapsed > 0 {
+			v.RxBps = float64(b.Rx) * bitsPerB / elapsed
+			v.TxBps = float64(b.Tx) * bitsPerB / elapsed
+		}
+		for _, b := range st.p.ClientDaily[r.MAC] {
+			v.Rx30d += b.Rx
+			v.Tx30d += b.Tx
+		}
+		views = append(views, v)
+	}
+	st.snap.Clients = views
+	st.snap.ClientsAt = now
+
+	c.lastConns = next
+	c.prevClientsTick = now
+	c.clientsReboot = false
 }

@@ -33,6 +33,11 @@ type Collector struct {
 	prevUptime time.Duration // router uptime at prevTick
 	identAge   int           // ticks since identity was last fetched
 
+	// connection-tracking state for client traffic, in memory only
+	lastConns       map[string]Bytes // raw counters per connKey at prevClientsTick
+	prevClientsTick time.Time        // zero until the first successful clients fetch
+	clientsReboot   bool             // router rebooted since prevClientsTick
+
 	persistMu sync.Mutex // serialises persist calls (collector vs HTTP handler)
 }
 
@@ -80,7 +85,11 @@ func (c *Collector) Tick(ctx context.Context) error {
 					c.identAge = 0
 				}
 			}
-			c.apply(res, h, ifaces, identity, haveIdentity)
+			cd, cErr := c.client.Clients(ctx)
+			if cErr != nil {
+				c.log.Warn("clients fetch failed", "err", cErr)
+			}
+			c.apply(res, h, ifaces, identity, haveIdentity, cd, cErr)
 			return nil
 		}
 	}
@@ -91,7 +100,8 @@ func (c *Collector) Tick(ctx context.Context) error {
 	return err
 }
 
-func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []routeros.Interface, identity string, haveIdentity bool) {
+func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []routeros.Interface,
+	identity string, haveIdentity bool, cd routeros.ClientData, cErr error) {
 	now := c.now().Local()
 	today := now.Format(dayFormat)
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
@@ -168,16 +178,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	st.p.CountersAt = now
 
 	// prune old buckets (history of vanished interfaces is kept until it ages out)
-	for name, days := range st.p.Daily {
-		for d := range days {
-			if d < cutoff {
-				delete(days, d)
-			}
-		}
-		if len(days) == 0 {
-			delete(st.p.Daily, name)
-		}
-	}
+	pruneDaily(st.p.Daily, cutoff)
 
 	var totalRx, totalTx float64
 	for i := range views {
@@ -214,6 +215,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		identity = st.snap.Identity
 	}
 	st.seen = seen
+	prev := st.snap
 	st.snap = Snapshot{
 		Identity:     identity,
 		Resource:     res,
@@ -224,8 +226,29 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		Interfaces:   views,
 		UpdatedAt:    now,
 	}
+	c.clientsReboot = c.clientsReboot || rebooted
+	if cErr != nil {
+		st.snap.Clients, st.snap.ClientsAt = prev.Clients, prev.ClientsAt
+		st.snap.ClientsError = cErr.Error()
+	} else {
+		c.applyClients(now, cutoff, cd)
+	}
 	c.prevTick = now
 	c.prevUptime = res.Uptime
+}
+
+// pruneDaily deletes days before cutoff and keys left without days.
+func pruneDaily(m map[string]map[string]Bytes, cutoff string) {
+	for k, days := range m {
+		for d := range days {
+			if d < cutoff {
+				delete(days, d)
+			}
+		}
+		if len(days) == 0 {
+			delete(m, k)
+		}
+	}
 }
 
 func delta(cur, last uint64) uint64 {

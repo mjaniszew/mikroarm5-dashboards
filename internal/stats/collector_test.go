@@ -24,6 +24,9 @@ type stubClient struct {
 	idErr     error
 	healthErr error
 	idCalls   int
+
+	clients    routeros.ClientData
+	clientsErr error
 }
 
 func (c *stubClient) Resource(context.Context) (routeros.Resource, error) {
@@ -51,7 +54,14 @@ func (c *stubClient) Identity(context.Context) (string, error) {
 	return c.identity, c.idErr
 }
 func (c *stubClient) Clients(context.Context) (routeros.ClientData, error) {
-	return routeros.ClientData{}, nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clientsErr != nil {
+		return routeros.ClientData{}, c.clientsErr
+	}
+	d := c.clients
+	d.Conns = append([]routeros.Connection{}, c.clients.Conns...)
+	return d, c.err
 }
 func (c *stubClient) setRx(name string, rx, tx uint64) {
 	c.mu.Lock()
@@ -511,5 +521,192 @@ func TestIdentityFetchedRarely(t *testing.T) {
 	}
 	if e2.c.idCalls != 3 {
 		t.Fatalf("identity calls %d, want 3", e2.c.idCalls)
+	}
+}
+
+// clientA is a wired client behind ether3_ap with one connection.
+func clientA(orig, repl uint64) routeros.ClientData {
+	return routeros.ClientData{
+		Leases: []routeros.Lease{{MAC: "AA:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound"}},
+		Hosts:  []routeros.BridgeHost{{MAC: "AA:01", Port: "ether3_ap", VID: 1}},
+		Conns:  []routeros.Connection{conn("*1", "12.0.1.10", "1.1.1.1", orig, repl)},
+	}
+}
+
+func (c *stubClient) setClients(d routeros.ClientData, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clients, c.clientsErr = d, err
+}
+
+func findClient(t *testing.T, s Snapshot, mac string) ClientView {
+	t.Helper()
+	for _, v := range s.Clients {
+		if v.MAC == mac {
+			return v
+		}
+	}
+	t.Fatalf("client %s not in %+v", mac, s.Clients)
+	return ClientView{}
+}
+
+func clientDay(e *env, mac string, offset int) Bytes {
+	return e.st.Export().ClientDaily[mac][e.now.AddDate(0, 0, offset).Format("2006-01-02")]
+}
+
+func TestClientsHappyPathAndFailure(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setClients(clientA(100, 1000), nil)
+	s := e.tick(t, 0)
+	want := ClientView{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether3_ap"}
+	if v := findClient(t, s, "AA:01"); v != want {
+		t.Fatalf("baseline %+v", v)
+	}
+	if s.ClientsAt != e.now || s.ClientsError != "" {
+		t.Fatalf("%+v", s)
+	}
+
+	e.c.setClients(clientA(300, 2000), nil)
+	s2 := e.tick(t, 10*time.Second)
+	v := findClient(t, s2, "AA:01")
+	if v.RxBps != 800 || v.TxBps != 160 || v.Rx30d != 1000 || v.Tx30d != 200 {
+		t.Fatalf("tick 2 %+v", v)
+	}
+	if b := e.st.Export().ClientDaily["AA:01"]["2026-12-11"]; b != (Bytes{Rx: 1000, Tx: 200}) {
+		t.Fatalf("daily %+v", b)
+	}
+
+	// tick 3: clients fail, the rest of the snapshot still updates
+	e.c.setClients(clientA(9999, 9999), errors.New("conn table down"))
+	e.c.mu.Lock()
+	e.c.res.CPULoad = 42
+	e.c.mu.Unlock()
+	s3 := e.tick(t, 5*time.Second)
+	if s3.Resource.CPULoad != 42 || s3.Stale || s3.ClientsError == "" {
+		t.Fatalf("tick 3 %+v", s3)
+	}
+	if !reflect.DeepEqual(s3.Clients, s2.Clients) || s3.ClientsAt != s2.ClientsAt {
+		t.Fatalf("clients not carried over: %+v", s3.Clients)
+	}
+
+	// tick 4: measured against tick 2 (15 s ago)
+	e.c.setClients(clientA(600, 5000), nil)
+	s4 := e.tick(t, 10*time.Second)
+	v = findClient(t, s4, "AA:01")
+	if s4.ClientsError != "" || v.RxBps != 1600 || v.TxBps != 160 || v.Rx30d != 4000 || v.Tx30d != 500 {
+		t.Fatalf("tick 4 %+v %q", v, s4.ClientsError)
+	}
+}
+
+func TestClientsWholeTickFailure(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setClients(clientA(0, 0), nil)
+	e.tick(t, 0)
+	e.c.setClients(clientA(0, 1000), nil)
+	s2 := e.tick(t, 5*time.Second)
+	e.c.mu.Lock()
+	e.c.err = errors.New("boom")
+	e.c.mu.Unlock()
+	e.c.setClients(clientA(0, 5000), nil)
+	e.now = e.now.Add(5 * time.Second)
+	if err := e.col.Tick(context.Background()); err == nil {
+		t.Fatal("want error")
+	}
+	if s := e.st.Snapshot(); !reflect.DeepEqual(s.Clients, s2.Clients) || s.ClientsAt != s2.ClientsAt {
+		t.Fatalf("clients changed: %+v", s.Clients)
+	}
+	e.c.mu.Lock()
+	e.c.err = nil
+	e.c.mu.Unlock()
+	e.c.setClients(clientA(0, 3500), nil)
+	v := findClient(t, e.tick(t, 5*time.Second), "AA:01")
+	if v.RxBps != 2000 || v.Rx30d != 3500 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestClientsPruneAndHistory(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	imp := emptyPersisted()
+	d := func(off int) string { return e.now.AddDate(0, 0, off).Format("2006-01-02") }
+	imp.ClientDaily["AA:01"] = map[string]Bytes{d(0): {Rx: 10, Tx: 1}, d(-29): {Rx: 10, Tx: 1}, d(-30): {Rx: 10, Tx: 1}}
+	imp.ClientDaily["ZZ:01"] = map[string]Bytes{d(-40): {Rx: 1}}
+	imp.ClientDaily["BB:02"] = map[string]Bytes{d(-1): {Rx: 7, Tx: 3}}
+	e.st.Import(imp)
+	e.c.setClients(clientA(0, 0), nil)
+	s := e.tick(t, 0)
+	if v := findClient(t, s, "AA:01"); v.Rx30d != 20 || v.Tx30d != 2 {
+		t.Fatalf("%+v", v)
+	}
+	p := e.st.Export()
+	if len(p.ClientDaily["AA:01"]) != 2 {
+		t.Fatalf("buckets %v", p.ClientDaily["AA:01"])
+	}
+	if _, ok := p.ClientDaily["ZZ:01"]; ok {
+		t.Fatal("expired MAC kept")
+	}
+	if len(s.Clients) != 1 || len(p.ClientDaily["BB:02"]) != 1 {
+		t.Fatalf("absent client history lost: %+v %v", s.Clients, p.ClientDaily)
+	}
+	// BB:02 comes back with its history
+	cd := clientA(0, 0)
+	cd.Hosts = append(cd.Hosts, routeros.BridgeHost{MAC: "BB:02", Port: "ether2", VID: 1})
+	cd.ARP = []routeros.ARPEntry{{MAC: "BB:02", Address: "12.0.1.20", Interface: "lan_bridge"}}
+	e.c.setClients(cd, nil)
+	if v := findClient(t, e.tick(t, 5*time.Second), "BB:02"); v.Rx30d != 7 || v.Tx30d != 3 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestClientsWirelessSetting(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setClients(clientA(0, 0), nil)
+	if v := findClient(t, e.tick(t, 0), "AA:01"); v.Wireless {
+		t.Fatal("wireless before setting")
+	}
+	e.st.SetSettings(SettingsInput{Wireless: ptr("ether3_ap")})
+	if v := findClient(t, e.tick(t, 5*time.Second), "AA:01"); !v.Wireless {
+		t.Fatal("not wireless after setting")
+	}
+}
+
+func TestClientsRestartIsBaseline(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	imp := emptyPersisted()
+	imp.ClientDaily["AA:01"] = map[string]Bytes{e.now.Format("2006-01-02"): {Rx: 500, Tx: 50}}
+	e.st.Import(imp)
+	e.c.setClients(clientA(1_000_000, 9_000_000), nil)
+	v := findClient(t, e.tick(t, 0), "AA:01")
+	if v.Rx30d != 500 || v.Tx30d != 50 || v.RxBps != 0 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestClientsRouterReboot(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.res = routeros.Resource{Uptime: time.Hour}
+	e.c.setClients(clientA(100, 1000), nil)
+	e.tick(t, 0)
+	e.c.res.Uptime = time.Hour + 5*time.Second
+	e.c.setClients(clientA(200, 2000), nil)
+	e.tick(t, 5*time.Second)
+	if b := clientDay(e, "AA:01", 0); b != (Bytes{Rx: 1000, Tx: 100}) {
+		t.Fatalf("before reboot %+v", b)
+	}
+	// reboot: same id and endpoints, larger counters → baseline
+	e.c.res.Uptime = 10 * time.Second
+	e.c.setClients(clientA(300, 5000), nil)
+	v := findClient(t, e.tick(t, 5*time.Second), "AA:01")
+	if b := clientDay(e, "AA:01", 0); b != (Bytes{Rx: 1000, Tx: 100}) || v.RxBps != 0 {
+		t.Fatalf("reboot credited %+v %+v", b, v)
+	}
+	// counting resumes; a reused id with new endpoints is a new connection
+	e.c.res.Uptime = 15 * time.Second
+	cd := clientA(400, 5100)
+	cd.Conns = append(cd.Conns, conn("*1", "12.0.1.10", "2.2.2.2", 50, 70))
+	e.c.setClients(cd, nil)
+	e.tick(t, 5*time.Second)
+	if b := clientDay(e, "AA:01", 0); b != (Bytes{Rx: 1170, Tx: 250}) {
+		t.Fatalf("after reboot %+v", b)
 	}
 }
