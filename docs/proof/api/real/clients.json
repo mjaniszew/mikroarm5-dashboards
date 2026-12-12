@@ -1,0 +1,177 @@
+{
+    "wired": [
+        {
+            "mac": "02:00:00:00:00:01",
+            "name": "client-1",
+            "ip": "12.0.10.246",
+            "interface": "ether5_sw_salon",
+            "vlan": 10,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 136,
+            "tx30d": 147
+        },
+        {
+            "mac": "02:00:00:00:00:02",
+            "name": "client-2",
+            "ip": "12.0.10.250",
+            "interface": "ether4_sw_biuro",
+            "vlan": 10,
+            "ssid": "",
+            "rxBps": 50124.82070660916,
+            "txBps": 16719.46571384408,
+            "rx30d": 227362,
+            "tx30d": 953298
+        },
+        {
+            "mac": "02:00:00:00:00:03",
+            "name": "client-3",
+            "ip": "12.0.1.249",
+            "interface": "lan_bridge",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 0
+        },
+        {
+            "mac": "02:00:00:00:00:04",
+            "name": "client-4",
+            "ip": "12.0.1.238",
+            "interface": "lan_bridge",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 0
+        },
+        {
+            "mac": "02:00:00:00:00:05",
+            "name": "",
+            "ip": "12.0.1.2",
+            "interface": "ether5_sw_salon",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 103
+        },
+        {
+            "mac": "02:00:00:00:00:06",
+            "name": "",
+            "ip": "12.0.1.3",
+            "interface": "ether4_sw_biuro",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 103
+        },
+        {
+            "mac": "02:00:00:00:00:07",
+            "name": "",
+            "ip": "172.18.0.2",
+            "interface": "veth1_mikroarm",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 5715.988326192273,
+            "txBps": 2921.1498383086105,
+            "rx30d": 28931,
+            "tx30d": 14889
+        }
+    ],
+    "wireless": [
+        {
+            "mac": "02:00:00:00:00:08",
+            "name": "client-5",
+            "ip": "12.0.1.248",
+            "interface": "ether3_ap",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 5345285.298107145,
+            "txBps": 53328.971924983794,
+            "rx30d": 22410669,
+            "tx30d": 465740
+        },
+        {
+            "mac": "02:00:00:00:00:09",
+            "name": "client-6",
+            "ip": "12.0.10.247",
+            "interface": "ether3_ap",
+            "vlan": 10,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 1200,
+            "tx30d": 35258
+        },
+        {
+            "mac": "02:00:00:00:00:10",
+            "name": "client-7",
+            "ip": "12.0.10.248",
+            "interface": "ether3_ap",
+            "vlan": 10,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 0
+        },
+        {
+            "mac": "02:00:00:00:00:11",
+            "name": "client-8",
+            "ip": "12.0.20.254",
+            "interface": "ether3_ap",
+            "vlan": 20,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 194,
+            "tx30d": 274
+        },
+        {
+            "mac": "02:00:00:00:00:12",
+            "name": "",
+            "ip": "12.0.1.245",
+            "interface": "ether3_ap",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 0
+        },
+        {
+            "mac": "02:00:00:00:00:13",
+            "name": "",
+            "ip": "12.0.1.251",
+            "interface": "ether3_ap",
+            "vlan": null,
+            "ssid": "",
+            "rxBps": 0,
+            "txBps": 0,
+            "rx30d": 0,
+            "tx30d": 0
+        },
+        {
+            "mac": "02:00:00:00:00:14",
+            "name": "",
+            "ip": "12.0.20.253",
+            "interface": "ether3_ap",
+            "vlan": 20,
+            "ssid": "",
+            "rxBps": 134.3057396923499,
+            "txBps": 217.44738807332843,
+            "rx30d": 168,
+            "tx30d": 272
+        }
+    ],
+    "stale": false,
+    "error": "",
+    "updatedAt": "2026-12-12T20:12:06Z"
+}

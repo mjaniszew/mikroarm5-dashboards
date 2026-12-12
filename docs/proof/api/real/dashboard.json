@@ -2,30 +2,35 @@
     "identity": "hEXer",
     "board": "hEX S",
     "version": "7.25.3",
-    "uptime": "2h18m32s",
-    "cpu": 0,
+    "uptime": "26h20m2s",
+    "cpu": 1,
     "cpuCount": 2,
     "memory": {
-        "used": 92655616,
+        "used": 105115648,
         "total": 536870912,
-        "pct": 17
+        "pct": 20
     },
     "disk": {
-        "used": 25624576,
+        "used": 25677824,
         "total": 134217728,
         "pct": 19
     },
-    "temperatureC": 52,
-    "totalRxBps": 4415549.517002834,
+    "temperatureC": 50,
+    "totalRxBps": 5429344.702376022,
+    "totalTxBps": 5487060.995130955,
     "wan": {
-        "rxBps": 1998016.5664638595,
-        "txBps": 2398259.350389994,
+        "rxBps": 5357101.005444366,
+        "txBps": 63293.178707873376,
         "interfaces": [
             "wan_eth1"
         ],
         "unknown": []
     },
+    "clients": {
+        "wired": 7,
+        "wireless": 7
+    },
     "stale": false,
     "lastError": "",
-    "updatedAt": "2026-12-11T20:10:36Z"
+    "updatedAt": "2026-12-12T20:12:06Z"
 }
