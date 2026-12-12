@@ -25,7 +25,7 @@
 | Router access | REST API over HTTP (`/rest`). Port 80 was open on the test router, while 443/8728/8729 are closed. Scheme is configurable, so HTTPS also works. |
 | Router credentials | `ROUTER_USER` and `ROUTER_PASSWORD` are both **required** env vars with no defaults baked into code or image. The user has provided a temporary REST user for development and testing (credentials given in the session; deleted later). They are passed only as env vars on the command line or `docker run -e`, and never committed to the repo or written to `.env` files. |
 | App login | `DASHBOARD_USER`, `DASHBOARD_PASSWORD`. Sessions live in memory with a random token in an HttpOnly, SameSite=Strict cookie, compared in constant time. |
-| Other env | `ROUTER_ADDRESS` (default `192.168.88.1`), `ROUTER_SCHEME` (`http`; with `https` self-signed router certificates are accepted), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
+| Other env | `ROUTER_ADDRESS` (default `192.168.88.1`), `ROUTER_SCHEME` (`http`), `ROUTER_INSECURE_TLS` (`false`), `LISTEN_ADDR` (`:8080`), `DATA_DIR` (`/data`), `POLL_INTERVAL` (`5s`), `PERSIST_INTERVAL` (`10m`) |
 | Rates | Built from `rx-byte`/`tx-byte` deltas between polls, which takes one `/rest/interface` call per poll. A counter reset (new < old) counts the new value as the delta. |
 | 30-day totals | Per interface, per day buckets (`YYYY-MM-DD` → rx, tx bytes). Buckets older than 30 days are pruned. |
 | "Total RX from all interfaces" | Sum over **physical** interfaces only (`type` = `ether`, `wlan`, `wifi`, `lte`; RouterOS reports SFP ports as `ether`), so bridge/VLAN/PPPoE traffic isn't counted twice. *Confirmed by user.* |

@@ -66,7 +66,7 @@ REST is served by the `www` (HTTP) or `www-ssl` (HTTPS) service. In RouterOS 7.2
 Notes:
 
 - With `available-from=172.17.0.0/24`, LAN clients and WebFig on port 80 are no longer reachable on `www`; use `www-ssl`/Winbox/SSH for management. If you need WebFig on HTTP too, run `www` on a different port for REST (`/ip/service/set www port=8081`) and set `ROUTER_ADDRESS=172.17.0.1:8081`, or move management to `www-ssl`.
-- REST over plain HTTP exposes credentials to anyone who can sniff that segment. Here the traffic stays on the internal bridge between the router and the container, but for a stricter setup use HTTPS: set up a certificate on `www-ssl`, `/ip/service/set www-ssl disabled=no available-from=172.17.0.0/24 certificate=<cert>`, and run the container with `ROUTER_ADDRESS=172.17.0.1`, `ROUTER_SCHEME=https`. A self-signed certificate (unknown authority) is accepted as is; the router only has to present one.
+- REST over plain HTTP exposes credentials to anyone who can sniff that segment. Here the traffic stays on the internal bridge between the router and the container, but for a stricter setup use HTTPS: set up a certificate on `www-ssl`, `/ip/service/set www-ssl disabled=no available-from=172.17.0.0/24 certificate=<cert>`, and run the container with `ROUTER_ADDRESS=172.17.0.1`, `ROUTER_SCHEME=https`, and `ROUTER_INSECURE_TLS=true` if the certificate is self-signed.
 - `/ip/service/webserver` has `rest-plain` and `rest-secure` switches; if requests get `403 Forbidden`, check `/ip/service/webserver/print` and make sure REST is enabled for the protocol you use.
 - The router firewall must allow the container subnet to reach the router itself (input chain). The default hEX S config allows input only from the LAN list; if requests time out, add an accept rule for `172.17.0.0/24` before the final drop:
 
@@ -108,7 +108,7 @@ Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat`
 /container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
 ```
 
-Optional: `ROUTER_SCHEME`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
 
 ## 6. Upload and create the container
 

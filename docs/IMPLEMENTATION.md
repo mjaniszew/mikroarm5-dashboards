@@ -130,6 +130,7 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 | `ROUTER_USER`, `ROUTER_PASSWORD` | yes | - | RouterOS REST account (read-only group). |
 | `ROUTER_ADDRESS` | no | `192.168.88.1` | Host (and optional port) of the router as seen from the container, for example the veth gateway/bridge IP. |
 | `ROUTER_SCHEME` | no | `http` | `http` or `https`. |
+| `ROUTER_INSECURE_TLS` | no | `false` | Skip certificate verification (self-signed `www-ssl`). |
 | `LISTEN_ADDR` | no | `:8080` | |
 | `DATA_DIR` | no | `/data` | Holds `state.json`. |
 | `POLL_INTERVAL` | no | `5s` | Go duration, must be > 0. |
@@ -160,7 +161,7 @@ Invalid configuration prints all errors and exits with code 1.
 - Uptime is shown in Go duration format (`123h4m5s`) rather than RouterOS style (`5d3h4m5s`).
 - The session cookie has no `Secure` flag. That's correct for plain HTTP on the LAN; add it if the app is ever served behind HTTPS.
 - Sessions are in memory and lost on restart.
-- REST traffic to the router is plain HTTP by default (inside the router, but unencrypted). Use `www-ssl` with `ROUTER_SCHEME=https` for a stronger setup. The router certificate is not checked against any certificate authority (RouterOS uses self-signed certificates), so HTTPS gives encryption but not protection against an active man-in-the-middle; the connection is only refused if the router presents no certificate.
+- REST traffic to the router is plain HTTP by default (inside the router, but unencrypted). Use `www-ssl` with `ROUTER_SCHEME=https` (and `ROUTER_INSECURE_TLS=true` for a self-signed certificate) for a stronger setup.
 - Rates are averages between polls; the dashboard traffic chart is built in the browser from polled values and is not persisted.
 - Up to `PERSIST_INTERVAL` of bucket data is lost on abrupt power loss.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.

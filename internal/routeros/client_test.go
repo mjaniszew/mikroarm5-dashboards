@@ -57,7 +57,7 @@ func fixtureServer(t *testing.T, overrides map[string]string) *httptest.Server {
 }
 
 func newClient(srv *httptest.Server) *HTTPClient {
-	return New(srv.URL+"/rest", tUser, tPass)
+	return New(srv.URL+"/rest", tUser, tPass, false)
 }
 
 func TestResource(t *testing.T) {
@@ -197,7 +197,7 @@ func TestParseUptime(t *testing.T) {
 
 func TestBasicAuthSentAndUnauthorized(t *testing.T) {
 	srv := fixtureServer(t, nil)
-	c := New(srv.URL+"/rest", tUser, "wrong")
+	c := New(srv.URL+"/rest", tUser, "wrong", false)
 	_, err := c.Identity(context.Background())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("err = %v", err)
@@ -215,7 +215,7 @@ func TestOnlyGET(t *testing.T) {
 		_, _ = w.Write([]byte(`{"name":"x"}`))
 	}))
 	defer srv.Close()
-	_, _ = New(srv.URL+"/rest", "u", "p").Identity(context.Background())
+	_, _ = New(srv.URL+"/rest", "u", "p", false).Identity(context.Background())
 	if len(methods) != 1 || methods[0] != http.MethodGet {
 		t.Errorf("methods = %v", methods)
 	}
@@ -230,7 +230,7 @@ func TestBadResponses(t *testing.T) {
 		_, _ = w.Write([]byte("<html>not json</html>"))
 	}))
 	defer srv.Close()
-	c := New(srv.URL+"/rest", "u", "p")
+	c := New(srv.URL+"/rest", "u", "p", false)
 	if _, err := c.Identity(context.Background()); err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Errorf("500: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestInterfacesRequestsProplist(t *testing.T) {
 		_, _ = w.Write([]byte(`[]`))
 	}))
 	defer srv.Close()
-	if _, err := New(srv.URL+"/rest", "u", "p").Interfaces(context.Background()); err != nil {
+	if _, err := New(srv.URL+"/rest", "u", "p", false).Interfaces(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if q != ".proplist=name,type,running,disabled,rx-byte,tx-byte" {
@@ -273,14 +273,14 @@ func TestContextCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := New(srv.URL+"/rest", "u", "p").Identity(ctx)
+	_, err := New(srv.URL+"/rest", "u", "p", false).Identity(ctx)
 	if err == nil || time.Since(start) > 2*time.Second {
 		t.Errorf("err=%v elapsed=%v", err, time.Since(start))
 	}
 }
 
 func TestClientTimeout(t *testing.T) {
-	if New("http://x/rest", "u", "p").http.Timeout != 5*time.Second {
+	if New("http://x/rest", "u", "p", false).http.Timeout != 5*time.Second {
 		t.Error("timeout must be 5s")
 	}
 }
