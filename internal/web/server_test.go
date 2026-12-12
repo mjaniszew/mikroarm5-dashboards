@@ -320,7 +320,7 @@ func TestHomeWANSectionHidden(t *testing.T) {
 	if !strings.Contains(body, `id="wan-section" hidden`) {
 		t.Fatal("wan section should be hidden")
 	}
-	e.st.SetSettings("wan_eth1")
+	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1")})
 	col := stats.NewCollector(&stubClient{step: 100}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, nil, nil)
 	col.Tick(context.Background())
 	body = e.do(httptest.NewRequest("GET", "/", nil), c).Body.String()
@@ -332,7 +332,7 @@ func TestHomeWANSectionHidden(t *testing.T) {
 func TestSettingsPagePrefilled(t *testing.T) {
 	e := newEnv(t)
 	c := e.login(t)
-	e.st.SetSettings("wan_eth1, lte1")
+	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1, lte1")})
 	body := e.do(httptest.NewRequest("GET", "/settings", nil), c).Body.String()
 	if !strings.Contains(body, `value="wan_eth1, lte1"`) || !strings.Contains(body, `id="settings-msg"`) {
 		t.Fatal("settings form not prefilled")
@@ -426,3 +426,4 @@ func TestLimiterBounded(t *testing.T) {
 		t.Fatalf("entries %d", n)
 	}
 }
+func ptr(s string) *string { return &s }

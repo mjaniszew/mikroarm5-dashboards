@@ -222,7 +222,7 @@ func TestWAN(t *testing.T) {
 	if s := e.tick(t, 0); s.WAN != nil {
 		t.Fatal("WAN should be nil")
 	}
-	e.st.SetSettings("wan_eth1,lte1,bogus")
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan_eth1,lte1,bogus")})
 	e.c.setRx("wan_eth1", 1000, 500)
 	e.c.setRx("lte1", 2000, 250)
 	e.c.setRx("ether2", 9999, 9999)
@@ -244,7 +244,7 @@ func TestWAN(t *testing.T) {
 func TestSetSettingsUsesSeenInterfaces(t *testing.T) {
 	e := newEnv(t, eth(0, 0))
 	e.tick(t, 0)
-	_, unk := e.st.SetSettings("ether1,nope")
+	_, unk, _ := e.st.SetSettings(SettingsInput{WAN: ptr("ether1,nope")})
 	if !reflect.DeepEqual(unk, []string{"nope"}) {
 		t.Fatalf("%v", unk)
 	}
@@ -366,7 +366,7 @@ func TestConcurrentSnapshot(t *testing.T) {
 			default:
 				_ = e.st.Snapshot()
 				_ = e.st.Export()
-				e.st.SetSettings("ether1")
+				e.st.SetSettings(SettingsInput{WAN: ptr("ether1")})
 			}
 		}
 	}()

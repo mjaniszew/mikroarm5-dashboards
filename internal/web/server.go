@@ -197,13 +197,14 @@ func (s *server) apiPostSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	var in struct {
-		WANInterfaces string `json:"wanInterfaces"`
+		WANInterfaces      *string `json:"wanInterfaces"`
+		WirelessInterfaces *string `json:"wirelessInterfaces"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		jsonError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	set, unknown := s.st.SetSettings(in.WANInterfaces)
+	set, unknown, _ := s.st.SetSettings(stats.SettingsInput{WAN: in.WANInterfaces, Wireless: in.WirelessInterfaces})
 	if err := s.persistNow(); err != nil {
 		s.log.Error("persist settings failed", "err", err)
 		jsonError(w, http.StatusInternalServerError, "failed to save settings")

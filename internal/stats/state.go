@@ -17,8 +17,19 @@ type Bytes struct {
 
 // Settings are user-editable settings.
 type Settings struct {
-	WANInterfaces []string `json:"wanInterfaces"`
+	WANInterfaces      []string `json:"wanInterfaces"`
+	WirelessInterfaces []string `json:"wirelessInterfaces,omitempty"`
 }
+
+func (s Settings) clone() Settings {
+	return Settings{
+		WANInterfaces:      copyStrings(s.WANInterfaces),
+		WirelessInterfaces: copyStrings(s.WirelessInterfaces),
+	}
+}
+
+// SettingsInput carries raw comma separated lists; nil leaves a field unchanged.
+type SettingsInput struct{ WAN, Wireless *string }
 
 // Persisted is the data saved to the data volume.
 type Persisted struct {
@@ -26,6 +37,10 @@ type Persisted struct {
 	Settings     Settings                    `json:"settings"`
 	Daily        map[string]map[string]Bytes `json:"daily"`        // iface -> "2006-01-02" -> bytes
 	LastCounters map[string]Bytes            `json:"lastCounters"` // raw counters seen at last poll
+
+	// ClientDaily is per-client traffic: MAC -> "2006-01-02" -> bytes, from
+	// the client's point of view (Rx = download to the client).
+	ClientDaily map[string]map[string]Bytes `json:"clientDaily,omitempty"`
 
 	// LastUptimeSeconds is the router uptime at the last poll and CountersAt
 	// the time LastCounters was recorded; together they let a restarted
@@ -54,6 +69,16 @@ type WANView struct {
 	Unknown    []string // configured names not present on the router
 }
 
+// ClientView is one row of the clients page. Rx is download to the client.
+type ClientView struct {
+	MAC, Name, IP, Interface string
+	VLAN                     int // 0 = none
+	SSID                     string
+	Wireless                 bool
+	RxBps, TxBps             float64 // bits per second
+	Rx30d, Tx30d             uint64
+}
+
 // Snapshot is the latest view of the router state.
 type Snapshot struct {
 	Identity     string
@@ -66,6 +91,10 @@ type Snapshot struct {
 	UpdatedAt    time.Time
 	Stale        bool
 	LastError    string
+
+	Clients      []ClientView
+	ClientsError string    // last clients fetch error; Clients is then the previous list
+	ClientsAt    time.Time // time Clients was built
 }
 
 // State is the mutex-guarded in-memory state.
@@ -88,6 +117,7 @@ func emptyPersisted() Persisted {
 		Version:      1,
 		Daily:        map[string]map[string]Bytes{},
 		LastCounters: map[string]Bytes{},
+		ClientDaily:  map[string]map[string]Bytes{},
 	}
 }
 
@@ -120,6 +150,9 @@ func copySnapshot(in Snapshot) Snapshot {
 	if in.Interfaces != nil {
 		out.Interfaces = append([]IfaceView{}, in.Interfaces...)
 	}
+	if in.Clients != nil {
+		out.Clients = append([]ClientView{}, in.Clients...)
+	}
 	return out
 }
 
@@ -127,12 +160,36 @@ func copySnapshot(in Snapshot) Snapshot {
 func (s *State) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Settings{WANInterfaces: copyStrings(s.p.Settings.WANInterfaces)}
+	return s.p.Settings.clone()
 }
 
-// SetSettings parses a comma separated WAN list, stores it and returns the
-// normalised settings plus names not present in the last seen interfaces.
-func (s *State) SetSettings(raw string) (Settings, []string) {
+// SetSettings stores the lists present in in and returns the normalised
+// settings plus the WAN and wireless names not present in the last seen
+// interfaces.
+func (s *State) SetSettings(in SettingsInput) (set Settings, unknownWAN, unknownWireless []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if in.WAN != nil {
+		s.p.Settings.WANInterfaces = parseList(*in.WAN)
+	}
+	if in.Wireless != nil {
+		s.p.Settings.WirelessInterfaces = parseList(*in.Wireless)
+	}
+	return s.p.Settings.clone(),
+		unknownNames(s.p.Settings.WANInterfaces, s.seen),
+		unknownNames(s.p.Settings.WirelessInterfaces, s.seen)
+}
+
+// UnknownWireless returns configured wireless names not present in the last
+// seen interfaces.
+func (s *State) UnknownWireless() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return unknownNames(s.p.Settings.WirelessInterfaces, s.seen)
+}
+
+// parseList splits a comma separated list, trimming blanks and duplicates.
+func parseList(raw string) []string {
 	var names []string
 	dup := map[string]bool{}
 	for _, part := range strings.Split(raw, ",") {
@@ -143,10 +200,7 @@ func (s *State) SetSettings(raw string) (Settings, []string) {
 		dup[n] = true
 		names = append(names, n)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.p.Settings.WANInterfaces = names
-	return Settings{WANInterfaces: copyStrings(names)}, unknownNames(names, s.seen)
+	return names
 }
 
 func unknownNames(names, seen []string) []string {
@@ -169,22 +223,28 @@ func (s *State) Export() Persisted {
 	defer s.mu.Unlock()
 	out := Persisted{
 		Version:      s.p.Version,
-		Settings:     Settings{WANInterfaces: copyStrings(s.p.Settings.WANInterfaces)},
-		Daily:        make(map[string]map[string]Bytes, len(s.p.Daily)),
+		Settings:     s.p.Settings.clone(),
+		Daily:        copyDaily(s.p.Daily),
 		LastCounters: make(map[string]Bytes, len(s.p.LastCounters)),
+		ClientDaily:  copyDaily(s.p.ClientDaily),
 
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
 	}
-	for k, days := range s.p.Daily {
+	for k, b := range s.p.LastCounters {
+		out.LastCounters[k] = b
+	}
+	return out
+}
+
+func copyDaily(in map[string]map[string]Bytes) map[string]map[string]Bytes {
+	out := make(map[string]map[string]Bytes, len(in))
+	for k, days := range in {
 		m := make(map[string]Bytes, len(days))
 		for d, b := range days {
 			m[d] = b
 		}
-		out.Daily[k] = m
-	}
-	for k, b := range s.p.LastCounters {
-		out.LastCounters[k] = b
+		out[k] = m
 	}
 	return out
 }
@@ -197,15 +257,23 @@ func (s *State) Import(p Persisted) {
 	if p.LastCounters == nil {
 		p.LastCounters = map[string]Bytes{}
 	}
-	for k, v := range p.Daily {
-		if v == nil {
-			p.Daily[k] = map[string]Bytes{}
-		}
+	if p.ClientDaily == nil {
+		p.ClientDaily = map[string]map[string]Bytes{}
 	}
+	fillNilDays(p.Daily)
+	fillNilDays(p.ClientDaily)
 	if p.Version == 0 {
 		p.Version = 1
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.p = p
+}
+
+func fillNilDays(m map[string]map[string]Bytes) {
+	for k, v := range m {
+		if v == nil {
+			m[k] = map[string]Bytes{}
+		}
+	}
 }
