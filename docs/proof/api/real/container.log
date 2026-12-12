@@ -1,2 +1,0 @@
-{"time":"2026-12-12T20:11:26.512138503Z","level":"INFO","msg":"starting","version":"smoke","config":"{DashboardUser:admin DashboardPassword:*** RouterUser:<redacted> RouterPassword:*** RouterAddress:12.0.1.1 RouterScheme:https RouterInsecureTLS:true ListenAddr::8080 DataDir:/data PollInterval:5s PersistInterval:10m0s}"}
-{"time":"2026-12-12T20:13:02.320205714Z","level":"INFO","msg":"shutting down"}

@@ -38,6 +38,8 @@ go.work.sum
 
 # project
 docs/tasks
+docs/proof
+docs/superpowers
 # build output and runtime data
 dist/
 data/
