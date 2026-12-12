@@ -107,6 +107,7 @@ type dashboardJSON struct {
 	Disk         usage    `json:"disk"`
 	TemperatureC *float64 `json:"temperatureC"`
 	TotalRxBps   float64  `json:"totalRxBps"`
+	TotalTxBps   float64  `json:"totalTxBps"`
 	WAN          *wanJSON `json:"wan"`
 	Stale        bool     `json:"stale"`
 	LastError    string   `json:"lastError"`
@@ -127,7 +128,7 @@ func buildDashboard(sn stats.Snapshot) dashboardJSON {
 		CPU:    sn.Resource.CPULoad, CPUCount: sn.Resource.CPUCount,
 		Memory:       newUsage(sn.Resource.FreeMem, sn.Resource.TotalMem),
 		Disk:         newUsage(sn.Resource.FreeHDD, sn.Resource.TotalHDD),
-		TemperatureC: sn.TemperatureC, TotalRxBps: sn.TotalRxBps,
+		TemperatureC: sn.TemperatureC, TotalRxBps: sn.TotalRxBps, TotalTxBps: sn.TotalTxBps,
 		Stale: sn.Stale, LastError: sn.LastError,
 	}
 	if !sn.UpdatedAt.IsZero() {

@@ -194,11 +194,14 @@ func TestTotalRxPhysicalOnly(t *testing.T) {
 		routeros.Interface{Name: "lo", Type: "loopback"})
 	e.tick(t, 0)
 	for _, n := range []string{"wan_eth1", "lan_bridge", "vlan10", "lte1", "lo"} {
-		e.c.setRx(n, 1_000_000, 0)
+		e.c.setRx(n, 1_000_000, 500_000)
 	}
 	s := e.tick(t, time.Second)
 	if s.TotalRxBps != 16_000_000 {
-		t.Fatalf("total %v", s.TotalRxBps)
+		t.Fatalf("total rx %v", s.TotalRxBps)
+	}
+	if s.TotalTxBps != 8_000_000 {
+		t.Fatalf("total tx %v", s.TotalTxBps)
 	}
 	if !find(s, "wan_eth1").Physical || find(s, "vlan10").Physical {
 		t.Fatal("physical flag")

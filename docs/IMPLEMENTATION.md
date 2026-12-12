@@ -64,6 +64,7 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
   "disk":   {"used": 25624576, "total": 134217728, "pct": 19},
   "temperatureC": 52,
   "totalRxBps": 4415549.5,
+  "totalTxBps": 4398112.3,
   "wan": {"rxBps": 1998016.5, "txBps": 2398259.3, "interfaces": ["wan_eth1"], "unknown": []},
   "stale": false, "lastError": "", "updatedAt": "2026-12-11T20:10:36Z"
 }
@@ -115,7 +116,7 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 - After an app restart, persisted counters are used, so traffic that flowed while the app was down is added to the day of the first poll.
 - Deltas are added to the daily bucket keyed `YYYY-MM-DD` in the process-local timezone (`TZ`). The day rolls over at local midnight, so set `TZ` (for example `Europe/Warsaw`); the default is UTC in the scratch image.
 - Buckets older than 30 days (today plus the 29 previous days) are pruned on each poll. `rx30d`/`tx30d` are sums of the remaining buckets. History of an interface that disappeared stays until it ages out.
-- `totalRxBps` sums only physical interfaces (types `ether`, `wlan`, `wifi`, `lte`), so VLANs, bridges, tunnels and veths do not double count. WAN rx/tx sums the interfaces named in the WAN list (any type).
+- `totalRxBps` / `totalTxBps` sum the rx / tx rates of physical interfaces only (types `ether`, `wlan`, `wifi`, `lte`), so VLANs, bridges, tunnels and veths do not double count. Rates are from the router's point of view: RX total is everything entering the router on any physical port (WAN downloads, LAN uploads, inter-LAN traffic) and TX total everything leaving it. WAN rx/tx sums the interfaces named in the WAN list (any type).
 - Reboot detection: if the router uptime drops below the previous poll's uptime, or, on the first poll after an app restart, is shorter than the time since the persisted counters were recorded (`countersAt`, 5s tolerance), the router rebooted and counters restarted, so the raw current values are the deltas (even if they already exceed the old counters).
 - Counters of interfaces absent from a poll are dropped from `lastCounters`; if the interface returns it is baseline-only. Its daily history stays until it ages out.
 - `/system/health` and `/system/identity` failures are non-fatal: the poll still succeeds (temperature is nil, identity keeps its last value). Unparseable health entries are skipped. Identity is fetched on the first poll and then every 12th poll; `/interface` is requested with `.proplist` to reduce router load.

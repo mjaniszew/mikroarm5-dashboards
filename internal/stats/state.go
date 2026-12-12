@@ -60,6 +60,7 @@ type Snapshot struct {
 	Resource     routeros.Resource
 	TemperatureC *float64
 	TotalRxBps   float64  // physical interfaces only
+	TotalTxBps   float64  // physical interfaces only
 	WAN          *WANView // nil when WAN list is empty
 	Interfaces   []IfaceView
 	UpdatedAt    time.Time

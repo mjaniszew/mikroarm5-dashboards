@@ -179,14 +179,15 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		}
 	}
 
-	var total float64
+	var totalRx, totalTx float64
 	for i := range views {
 		for _, b := range st.p.Daily[views[i].Name] {
 			views[i].Rx30d += b.Rx
 			views[i].Tx30d += b.Tx
 		}
 		if views[i].Physical {
-			total += views[i].RxBps
+			totalRx += views[i].RxBps
+			totalTx += views[i].TxBps
 		}
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Name < views[j].Name })
@@ -217,7 +218,8 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		Identity:     identity,
 		Resource:     res,
 		TemperatureC: h.TemperatureC,
-		TotalRxBps:   total,
+		TotalRxBps:   totalRx,
+		TotalTxBps:   totalTx,
 		WAN:          wan,
 		Interfaces:   views,
 		UpdatedAt:    now,

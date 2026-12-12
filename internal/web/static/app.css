@@ -1,7 +1,7 @@
 :root {
   --bg: #0b1220; --side: #0a101c; --card: #0f1828; --card2: #121d30; --line: #1c2940; --line2: #24334f;
   --text: #e6edf7; --muted: #8a99b3; --dim: #5b6b86;
-  --cyan: #38bdf8; --green: #34d399; --orange: #fb923c; --red: #f87171; --amber: #fbbf24; --violet: #a78bfa;
+  --cyan: #38bdf8; --green: #34d399; --orange: #fb923c; --red: #f87171; --amber: #fbbf24; --violet: #a78bfa; --pink: #f472b6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -14,7 +14,7 @@ body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .ico.sm { width: 14px; height: 14px; stroke-width: 2.2; }
-.c-rx { color: var(--cyan); } .c-tx { color: var(--green); } .c-total { color: var(--violet); }
+.c-rx { color: var(--cyan); } .c-tx { color: var(--green); } .c-total { color: var(--violet); } .c-total-tx { color: var(--pink); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 
 /* Layout */

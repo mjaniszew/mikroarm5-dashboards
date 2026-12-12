@@ -5,7 +5,7 @@
   var SVGNS = 'http://www.w3.org/2000/svg';
   var POLL_MS = 5000;
   var POINTS = 24; // ring buffer size: 24 x 5s = 2 minutes
-  var COLORS = { cpu: '#38bdf8', mem: '#34d399', disk: '#fb923c', total: '#a78bfa', rx: '#38bdf8', tx: '#34d399' };
+  var COLORS = { cpu: '#38bdf8', mem: '#34d399', disk: '#fb923c', total: '#a78bfa', totalTx: '#f472b6', rx: '#38bdf8', tx: '#34d399' };
 
   function scale(v, units, base) {
     var i = 0;
@@ -114,7 +114,7 @@
     var L = 78, R = 8, T = 10, B = 26, iw = W - L - R, ih = H - T - B;
     var hasWan = buf.some(function (p) { return p.rx !== null; });
     var max = 0;
-    buf.forEach(function (p) { max = Math.max(max, p.total, p.rx || 0, p.tx || 0); });
+    buf.forEach(function (p) { max = Math.max(max, p.total, p.totalTx || 0, p.rx || 0, p.tx || 0); });
     max = niceMax(max * 1.1);
     var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
     var defs = svg('defs', {});
@@ -158,6 +158,7 @@
       s.appendChild(svg('circle', { cx: lp[0], cy: lp[1], r: 3.5, fill: color }));
     }
     series('total', COLORS.total, hasWan ? null : 'gt', hasWan ? 1.5 : 2);
+    series('totalTx', COLORS.totalTx, null, 1.5);
     if (hasWan) {
       series('tx', COLORS.tx, 'gx', 2);
       series('rx', COLORS.rx, 'gr', 2);
@@ -222,7 +223,8 @@
     }
     setText('uptime', d.uptime);
     setText('total-rx', fmtBps(d.totalRxBps));
-    buf.push({ t: new Date(), total: d.totalRxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
+    setText('total-tx', fmtBps(d.totalTxBps));
+    buf.push({ t: new Date(), total: d.totalRxBps, totalTx: d.totalTxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
     if (buf.length > POINTS) { buf.shift(); }
     var on = !!d.wan;
     ['wan-section', 'wan-legend', 'wan-legend-tx', 'wan-chip'].forEach(function (id) { var e = $(id); if (e) { e.hidden = !on; } });

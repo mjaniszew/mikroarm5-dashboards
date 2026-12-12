@@ -140,7 +140,7 @@ func TestDashboardJSON(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 	m := decode(t, w).(map[string]any)
-	want := "board,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,updatedAt,uptime,version,wan"
+	want := "board,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,totalTxBps,updatedAt,uptime,version,wan"
 	if got := strings.Join(keys(m), ","); got != want {
 		t.Fatalf("keys %s", got)
 	}
@@ -163,6 +163,9 @@ func TestDashboardJSON(t *testing.T) {
 	}
 	if m["totalRxBps"].(float64) <= 0 {
 		t.Fatalf("totalRxBps %v", m["totalRxBps"])
+	}
+	if m["totalTxBps"].(float64) <= 0 {
+		t.Fatalf("totalTxBps %v", m["totalTxBps"])
 	}
 	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
 		t.Fatal(err)
