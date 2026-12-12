@@ -1,0 +1,17 @@
+[
+ {
+  ".id": "*1",
+  "interface": "lan_bridge",
+  "name": "default_lan_dhcp"
+ },
+ {
+  ".id": "*2",
+  "interface": "vlan10",
+  "name": "sec_lan_dhcp"
+ },
+ {
+  ".id": "*3",
+  "interface": "vlan20",
+  "name": "iot_lan_dhcp"
+ }
+]

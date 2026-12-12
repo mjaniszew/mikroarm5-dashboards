@@ -59,9 +59,13 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("routeros: GET %s: HTTP %d", e.Path, e.Status)
 }
 
-// Lease is one /ip/dhcp-server/lease row. MAC and Address prefer the
-// active-* fields. MAC is upper case.
-type Lease struct{ MAC, Address, HostName, Comment, Status string }
+// Lease is one /ip/dhcp-server/lease row. MAC, Address and Server prefer the
+// active-* fields. MAC is upper case. Server is the DHCP server name.
+type Lease struct{ MAC, Address, HostName, Comment, Status, Server string }
+
+// DHCPServer is one /ip/dhcp-server row: the server name and the interface
+// it serves.
+type DHCPServer struct{ Name, Interface string }
 
 // ARPEntry is one /ip/arp row. Interface is the L3 interface.
 type ARPEntry struct {
@@ -93,12 +97,13 @@ type Connection struct {
 
 // ClientData is the raw material for the connected-clients view.
 type ClientData struct {
-	Leases []Lease
-	ARP    []ARPEntry
-	Hosts  []BridgeHost
-	VLANs  []VLAN
-	Wifi   []WifiReg
-	Conns  []Connection
+	Leases      []Lease
+	DHCPServers []DHCPServer
+	ARP         []ARPEntry
+	Hosts       []BridgeHost
+	VLANs       []VLAN
+	Wifi        []WifiReg
+	Conns       []Connection
 }
 
 // Client reads data from a router.

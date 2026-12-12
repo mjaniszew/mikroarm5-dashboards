@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,disabled"
+	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,server,active-server,disabled"
+	pathDHCP   = "/ip/dhcp-server?.proplist=name,interface"
 	pathARP    = "/ip/arp?.proplist=address,mac-address,interface,status,complete,invalid,disabled"
 	pathHosts  = "/interface/bridge/host?.proplist=mac-address,on-interface,interface,vid,local,invalid,disabled"
 	pathVLANs  = "/interface/vlan?.proplist=name,vlan-id"
@@ -20,11 +21,11 @@ const (
 // fails the whole call.
 func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 	var d ClientData
-	var leases, arp, hosts, vlans, wifi, conns []map[string]string
+	var leases, servers, arp, hosts, vlans, wifi, conns []map[string]string
 	for _, g := range []struct {
 		path string
 		dst  *[]map[string]string
-	}{{pathLeases, &leases}, {pathARP, &arp}, {pathHosts, &hosts}, {pathVLANs, &vlans}, {pathConns, &conns}} {
+	}{{pathLeases, &leases}, {pathDHCP, &servers}, {pathARP, &arp}, {pathHosts, &hosts}, {pathVLANs, &vlans}, {pathConns, &conns}} {
 		if err := c.get(ctx, g.path, g.dst); err != nil {
 			return ClientData{}, err
 		}
@@ -46,7 +47,12 @@ func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 			MAC:      normMAC(firstNonEmpty(m["active-mac-address"], m["mac-address"])),
 			Address:  firstNonEmpty(m["active-address"], m["address"]),
 			HostName: m["host-name"], Comment: m["comment"], Status: m["status"],
+			Server: firstNonEmpty(m["active-server"], m["server"]),
 		})
+	}
+	d.DHCPServers = make([]DHCPServer, 0, len(servers))
+	for _, m := range servers {
+		d.DHCPServers = append(d.DHCPServers, DHCPServer{Name: m["name"], Interface: m["interface"]})
 	}
 	d.ARP = make([]ARPEntry, 0, len(arp))
 	for _, m := range arp {

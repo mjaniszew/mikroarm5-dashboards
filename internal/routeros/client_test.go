@@ -36,6 +36,7 @@ func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.
 		"/rest/interface":                         "interface.json",
 		"/rest/system/identity":                   "identity.json",
 		"/rest/ip/dhcp-server/lease":              "lease.json",
+		"/rest/ip/dhcp-server":                    "dhcp_server.json",
 		"/rest/ip/arp":                            "arp.json",
 		"/rest/interface/bridge/host":             "bridge_host.json",
 		"/rest/interface/vlan":                    "vlan.json",

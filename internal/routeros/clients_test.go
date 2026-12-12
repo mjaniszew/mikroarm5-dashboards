@@ -17,11 +17,11 @@ func TestClientsParsesAllTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLeases := []Lease{
-		{MAC: "02:00:00:00:00:01", Address: "12.0.1.251", HostName: "phone", Status: "bound"},
-		{MAC: "02:00:00:00:00:02", Address: "12.0.1.249", HostName: "pihole", Status: "bound"},
-		{MAC: "02:00:00:00:00:05", Address: "12.0.10.250", HostName: "laptop", Comment: "Work laptop", Status: "bound"},
-		{MAC: "02:00:00:00:00:06", Address: "12.0.20.254", HostName: "iot-plug", Status: "bound"},
-		{MAC: "02:00:00:00:00:07", Address: "12.0.1.247", HostName: "printer", Status: "waiting"},
+		{MAC: "02:00:00:00:00:01", Address: "12.0.1.251", HostName: "phone", Status: "bound", Server: "default_lan_dhcp"},
+		{MAC: "02:00:00:00:00:02", Address: "12.0.1.249", HostName: "pihole", Status: "bound", Server: "default_lan_dhcp"},
+		{MAC: "02:00:00:00:00:05", Address: "12.0.10.250", HostName: "laptop", Comment: "Work laptop", Status: "bound", Server: "sec_lan_dhcp"},
+		{MAC: "02:00:00:00:00:06", Address: "12.0.20.254", HostName: "iot-plug", Status: "bound", Server: "iot_lan_dhcp"},
+		{MAC: "02:00:00:00:00:07", Address: "12.0.1.247", HostName: "printer", Status: "waiting", Server: "default_lan_dhcp"},
 	}
 	if !reflect.DeepEqual(d.Leases, wantLeases) {
 		t.Errorf("leases =\n%+v\nwant\n%+v", d.Leases, wantLeases)
@@ -47,6 +47,14 @@ func TestClientsParsesAllTables(t *testing.T) {
 	if !reflect.DeepEqual(d.Hosts, wantHosts) {
 		t.Errorf("hosts =\n%+v\nwant\n%+v", d.Hosts, wantHosts)
 	}
+	wantServers := []DHCPServer{
+		{Name: "default_lan_dhcp", Interface: "lan_bridge"},
+		{Name: "sec_lan_dhcp", Interface: "vlan10"},
+		{Name: "iot_lan_dhcp", Interface: "vlan20"},
+	}
+	if !reflect.DeepEqual(d.DHCPServers, wantServers) {
+		t.Errorf("dhcp servers = %+v", d.DHCPServers)
+	}
 	if want := []VLAN{{Name: "vlan10", ID: 10}, {Name: "vlan20", ID: 20}}; !reflect.DeepEqual(d.VLANs, want) {
 		t.Errorf("vlans = %+v", d.VLANs)
 	}
@@ -66,15 +74,15 @@ func TestClientsParsesAllTables(t *testing.T) {
 
 func TestClientsLeaseFallsBackToPlainFields(t *testing.T) {
 	c := newClient(fixtureServer(t, map[string]string{"/rest/ip/dhcp-server/lease": `[
-		{"mac-address":"aa:bb:cc:00:00:01","address":"12.0.1.5","status":"bound","active-address":"12.0.1.6","active-mac-address":"aa:bb:cc:00:00:02"},
-		{"mac-address":"aa:bb:cc:00:00:03","address":"12.0.1.7","status":"waiting"}]`}))
+		{"mac-address":"aa:bb:cc:00:00:01","address":"12.0.1.5","status":"bound","active-address":"12.0.1.6","active-mac-address":"aa:bb:cc:00:00:02","server":"old_dhcp","active-server":"new_dhcp"},
+		{"mac-address":"aa:bb:cc:00:00:03","address":"12.0.1.7","status":"waiting","server":"old_dhcp"}]`}))
 	d, err := c.Clients(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Lease{
-		{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.6", Status: "bound"},
-		{MAC: "AA:BB:CC:00:00:03", Address: "12.0.1.7", Status: "waiting"},
+		{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.6", Status: "bound", Server: "new_dhcp"},
+		{MAC: "AA:BB:CC:00:00:03", Address: "12.0.1.7", Status: "waiting", Server: "old_dhcp"},
 	}
 	if !reflect.DeepEqual(d.Leases, want) {
 		t.Errorf("leases = %+v", d.Leases)
@@ -103,6 +111,10 @@ func TestClientsOtherErrorFails(t *testing.T) {
 	var he *HTTPError
 	if err == nil || errors.Is(err, ErrUnauthorized) || !errors.As(err, &he) || he.Status != 500 {
 		t.Errorf("500: %v", err)
+	}
+	c = newClient(fixtureServer(t, map[string]string{"/rest/ip/dhcp-server": `500|{"error":500}`}))
+	if _, err := c.Clients(context.Background()); !errors.As(err, &he) || he.Status != 500 {
+		t.Errorf("dhcp-server 500: %v", err)
 	}
 	c = newClient(fixtureServer(t, map[string]string{"/rest/ip/arp": `401|{"error":401}`}))
 	if _, err := c.Clients(context.Background()); !errors.Is(err, ErrUnauthorized) {
@@ -150,8 +162,14 @@ func TestClientsUsesProplist(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(queries) != 6 {
+	if len(queries) != 7 {
 		t.Errorf("paths = %v", queries)
+	}
+	if q := queries["/rest/ip/dhcp-server"]; q != ".proplist=name,interface" {
+		t.Errorf("dhcp-server query %q", q)
+	}
+	if q := queries["/rest/ip/dhcp-server/lease"]; !strings.Contains(q, "active-server") || !strings.Contains(q, ",server") {
+		t.Errorf("lease query %q", q)
 	}
 	for p, q := range queries {
 		if !strings.HasPrefix(q, ".proplist=") {

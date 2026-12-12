@@ -39,12 +39,17 @@ type conn struct {
 // an AP on ether3_ap and a managed switch on ether5_sw.
 var (
 	fakeLeases = []map[string]string{
-		lease("*34", "02:00:00:00:00:01", "12.0.1.251", "phone", "", "bound"),
-		lease("*39", "02:00:00:00:00:02", "12.0.1.249", "pihole", "", "bound"),
-		lease("*3D", "02:00:00:00:00:05", "12.0.10.250", "laptop", "Work laptop", "bound"),
-		lease("*40", "02:00:00:00:00:03", "12.0.10.247", "tablet", "", "bound"),
-		lease("*3A", "02:00:00:00:00:06", "12.0.20.254", "iot-plug", "", "bound"),
-		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting"),
+		lease("*34", "02:00:00:00:00:01", "12.0.1.251", "phone", "", "bound", "default_lan_dhcp"),
+		lease("*39", "02:00:00:00:00:02", "12.0.1.249", "pihole", "", "bound", "default_lan_dhcp"),
+		lease("*3D", "02:00:00:00:00:05", "12.0.10.250", "laptop", "Work laptop", "bound", "sec_lan_dhcp"),
+		lease("*40", "02:00:00:00:00:03", "12.0.10.247", "tablet", "", "bound", "sec_lan_dhcp"),
+		lease("*3A", "02:00:00:00:00:06", "12.0.20.254", "iot-plug", "", "bound", "iot_lan_dhcp"),
+		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting", "default_lan_dhcp"),
+	}
+	fakeDHCPServers = []map[string]string{
+		{".id": "*1", "name": "default_lan_dhcp", "interface": "lan_bridge"},
+		{".id": "*2", "name": "sec_lan_dhcp", "interface": "vlan10"},
+		{".id": "*3", "name": "iot_lan_dhcp", "interface": "vlan20"},
 	}
 	fakeARP = []map[string]string{
 		arp("*1", "02:00:00:00:00:01", "12.0.1.251", "lan_bridge", "reachable", true),
@@ -73,10 +78,11 @@ var (
 	}
 )
 
-func lease(id, mac, addr, host, comment, status string) map[string]string {
-	m := map[string]string{".id": id, "mac-address": mac, "address": addr, "status": status, "disabled": "false"}
+func lease(id, mac, addr, host, comment, status, server string) map[string]string {
+	m := map[string]string{".id": id, "mac-address": mac, "address": addr, "status": status,
+		"server": server, "disabled": "false"}
 	if status == "bound" {
-		m["active-mac-address"], m["active-address"] = mac, addr
+		m["active-mac-address"], m["active-address"], m["active-server"] = mac, addr, server
 	}
 	if host != "" {
 		m["host-name"] = host
@@ -279,6 +285,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		body = map[string]string{"name": r.identity}
 	case "/rest/ip/dhcp-server/lease":
 		body = fakeLeases
+	case "/rest/ip/dhcp-server":
+		body = fakeDHCPServers
 	case "/rest/ip/arp":
 		body = fakeARP
 	case "/rest/interface/bridge/host":

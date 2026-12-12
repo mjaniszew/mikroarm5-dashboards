@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
@@ -85,6 +86,18 @@ func TestFakeRouterClients(t *testing.T) {
 	}
 	if len(behindAP) != 2 {
 		t.Errorf("clients behind ether3_ap = %v", behindAP)
+	}
+	servers := map[string]string{}
+	for _, s := range d.DHCPServers {
+		servers[s.Name] = s.Interface
+	}
+	if !reflect.DeepEqual(servers, map[string]string{"default_lan_dhcp": "lan_bridge", "sec_lan_dhcp": "vlan10", "iot_lan_dhcp": "vlan20"}) {
+		t.Errorf("dhcp servers = %+v", d.DHCPServers)
+	}
+	for _, l := range d.Leases {
+		if l.Server == "" {
+			t.Errorf("lease without server: %+v", l)
+		}
 	}
 	if len(d.Leases) == 0 || len(d.VLANs) != 2 || len(d.Wifi) != 0 || len(d.Conns) == 0 {
 		t.Errorf("unexpected data: %+v", d)
