@@ -20,7 +20,10 @@ import (
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/stats"
 )
 
-type stubClient struct{ step uint64 }
+type stubClient struct {
+	step uint64
+	cerr error // returned by Clients when set
+}
 
 func (s *stubClient) Resource(context.Context) (routeros.Resource, error) {
 	return routeros.Resource{CPULoad: 13, CPUCount: 2, FreeMem: 50, TotalMem: 100, FreeHDD: 0, TotalHDD: 0,
@@ -36,15 +39,42 @@ func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 	return []routeros.Interface{
 		{Name: "wan_eth1", Type: "ether", Running: true, RxBytes: n, TxBytes: n / 2},
 		{Name: "ether2", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
+		{Name: "ether3_ap", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
 	}, nil
 }
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
+// Clients returns a wired laptop on ether2 and a phone behind the standalone
+// AP on ether3_ap, each with one connection whose byte counters grow per step.
 func (s *stubClient) Clients(context.Context) (routeros.ClientData, error) {
-	return routeros.ClientData{}, nil
+	if s.cerr != nil {
+		return routeros.ClientData{}, s.cerr
+	}
+	n := s.step
+	return routeros.ClientData{
+		Leases: []routeros.Lease{
+			{MAC: "AA:BB:CC:00:00:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound"},
+			{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.20", HostName: "phone", Status: "bound"},
+		},
+		ARP: []routeros.ARPEntry{
+			{MAC: "AA:BB:CC:00:00:01", Address: "12.0.1.10", Interface: "lan_bridge", Status: "reachable", Complete: true},
+			{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.20", Interface: "lan_bridge", Status: "reachable", Complete: true},
+		},
+		Hosts: []routeros.BridgeHost{
+			{MAC: "AA:BB:CC:00:00:01", Port: "ether2"},
+			{MAC: "AA:BB:CC:00:00:02", Port: "ether3_ap"},
+		},
+		Conns: []routeros.Connection{
+			{ID: "*1", Src: "12.0.1.10", ReplySrc: "1.1.1.1", OrigBytes: n * 10_000, ReplBytes: n * 100_000},
+			{ID: "*2", Src: "12.0.1.20", ReplySrc: "8.8.8.8", OrigBytes: n * 5_000, ReplBytes: n * 50_000},
+		},
+	}, nil
 }
 
 type env struct {
 	now     time.Time // fake clock for the login limiter
+	clk     time.Time // fake clock for the collector
+	col     *stats.Collector
+	stub    *stubClient
 	h       http.Handler
 	st      *stats.State
 	persist int
@@ -53,18 +83,23 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{st: stats.NewState()}
-	clk := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
-	now := func() time.Time { return clk }
-	col := stats.NewCollector(&stubClient{}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, nil)
-	col.Tick(context.Background())
-	clk = clk.Add(10 * time.Second)
-	col.Tick(context.Background())
+	e := &env{st: stats.NewState(), stub: &stubClient{}}
+	e.clk = time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
+	now := func() time.Time { return e.clk }
+	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, nil)
+	e.col.Tick(context.Background())
+	e.tick()
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
-	e.now = clk
+	e.now = e.clk
 	lim := newLimiter(func() time.Time { return e.now }, 0)
 	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim)
 	return e
+}
+
+// tick advances the collector clock by 10s and polls the stub router.
+func (e *env) tick() {
+	e.clk = e.clk.Add(10 * time.Second)
+	e.col.Tick(context.Background())
 }
 
 func (e *env) do(r *http.Request, c *http.Cookie) *httptest.ResponseRecorder {
@@ -125,7 +160,7 @@ func TestHealthzNoAuth(t *testing.T) {
 
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings"} {
+	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -143,7 +178,7 @@ func TestDashboardJSON(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 	m := decode(t, w).(map[string]any)
-	want := "board,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,totalTxBps,updatedAt,uptime,version,wan"
+	want := "board,clients,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,totalTxBps,updatedAt,uptime,version,wan"
 	if got := strings.Join(keys(m), ","); got != want {
 		t.Fatalf("keys %s", got)
 	}
@@ -204,14 +239,14 @@ func TestInterfacesJSON(t *testing.T) {
 	c := e.login(t)
 	w := e.do(httptest.NewRequest("GET", "/api/interfaces", nil), c)
 	arr := decode(t, w).([]any)
-	if len(arr) != 2 {
+	if len(arr) != 3 {
 		t.Fatalf("%v", arr)
 	}
 	first := arr[0].(map[string]any)
 	if got := strings.Join(keys(first), ","); got != "name,physical,running,rx30d,rxBps,tx30d,txBps,type" {
 		t.Fatalf("keys %s", got)
 	}
-	if first["name"] != "ether2" || arr[1].(map[string]any)["name"] != "wan_eth1" {
+	if first["name"] != "ether2" || arr[2].(map[string]any)["name"] != "wan_eth1" {
 		t.Fatalf("not sorted: %v", arr)
 	}
 }
@@ -235,6 +270,150 @@ func TestSettingsRoundTrip(t *testing.T) {
 	m = decode(t, e.do(httptest.NewRequest("GET", "/api/settings", nil), c)).(map[string]any)
 	if m["wanInterfaces"] != "wan_eth1, lte1" {
 		t.Fatalf("%v", m)
+	}
+}
+
+func getClients(t *testing.T, e *env, c *http.Cookie) map[string]any {
+	t.Helper()
+	w := e.do(httptest.NewRequest("GET", "/api/clients", nil), c)
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("cache-control %q", w.Header().Get("Cache-Control"))
+	}
+	return decode(t, w).(map[string]any)
+}
+
+func TestClientsJSON(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	m := getClients(t, e, c)
+	if got := strings.Join(keys(m), ","); got != "error,stale,updatedAt,wired,wireless" {
+		t.Fatalf("keys %s", got)
+	}
+	if m["stale"] != false || m["error"] != "" {
+		t.Fatalf("%v", m)
+	}
+	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	wired := m["wired"].([]any)
+	wireless, ok := m["wireless"].([]any)
+	if len(wired) != 2 || !ok || len(wireless) != 0 {
+		t.Fatalf("wired %v wireless %v", wired, m["wireless"])
+	}
+	lap := wired[0].(map[string]any)
+	if got := strings.Join(keys(lap), ","); got != "interface,ip,mac,name,rx30d,rxBps,ssid,tx30d,txBps,vlan" {
+		t.Fatalf("item keys %s", got)
+	}
+	if lap["name"] != "laptop" || lap["ip"] != "12.0.1.10" || lap["interface"] != "ether2" ||
+		lap["mac"] != "AA:BB:CC:00:00:01" || lap["ssid"] != "" || lap["vlan"] != nil {
+		t.Fatalf("%v", lap)
+	}
+	// 100 000 B download and 10 000 B upload per 10 s step.
+	if lap["rxBps"].(float64) != 80_000 || lap["txBps"].(float64) != 8_000 {
+		t.Fatalf("rates %v", lap)
+	}
+	if lap["rx30d"].(float64) != 100_000 || lap["tx30d"].(float64) != 10_000 {
+		t.Fatalf("30d %v", lap)
+	}
+}
+
+func TestClientsVLANNumber(t *testing.T) {
+	v := buildClients(stats.Snapshot{Clients: []stats.ClientView{{MAC: "m", VLAN: 20}}})
+	if v.Wired[0].VLAN == nil || *v.Wired[0].VLAN != 20 {
+		t.Fatalf("%v", v.Wired[0].VLAN)
+	}
+}
+
+func TestClientsEmptyLists(t *testing.T) {
+	v := buildClients(stats.Snapshot{})
+	b, _ := json.Marshal(v)
+	if !strings.Contains(string(b), `"wired":[]`) || !strings.Contains(string(b), `"wireless":[]`) || !strings.Contains(string(b), `"updatedAt":""`) {
+		t.Fatalf("%s", b)
+	}
+}
+
+func TestClientsWirelessSetting(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(jsonReq("POST", "/api/settings", `{"wirelessInterfaces":"ether3_ap"}`), c)
+	m := decode(t, w).(map[string]any)
+	if w.Code != 200 || m["wirelessInterfaces"] != "ether3_ap" || len(m["unknownWireless"].([]any)) != 0 {
+		t.Fatalf("%d %v", w.Code, m)
+	}
+	e.tick()
+	m = getClients(t, e, c)
+	wired, wireless := m["wired"].([]any), m["wireless"].([]any)
+	if len(wired) != 1 || len(wireless) != 1 {
+		t.Fatalf("wired %v wireless %v", wired, wireless)
+	}
+	ph := wireless[0].(map[string]any)
+	if ph["name"] != "phone" || ph["interface"] != "ether3_ap" || ph["ssid"] != "" {
+		t.Fatalf("%v", ph)
+	}
+	d := decode(t, e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)).(map[string]any)
+	cl := d["clients"].(map[string]any)
+	if cl["wired"].(float64) != 1 || cl["wireless"].(float64) != 1 {
+		t.Fatalf("dashboard clients %v", cl)
+	}
+}
+
+func TestClientsStale(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	e.stub.cerr = errors.New("conn table timeout")
+	e.tick()
+	m := getClients(t, e, c)
+	if m["stale"] != true || !strings.Contains(m["error"].(string), "conn table timeout") || len(m["wired"].([]any)) != 2 {
+		t.Fatalf("%v", m)
+	}
+}
+
+func TestSettingsPartialUpdates(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	post := func(body string) map[string]any {
+		t.Helper()
+		w := e.do(jsonReq("POST", "/api/settings", body), c)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+		return decode(t, w).(map[string]any)
+	}
+	m := post(`{"wirelessInterfaces":"ether3_ap,wlan9"}`)
+	if got := strings.Join(keys(m), ","); got != "unknown,unknownWireless,wanInterfaces,wirelessInterfaces" {
+		t.Fatalf("keys %s", got)
+	}
+	if m["wirelessInterfaces"] != "ether3_ap, wlan9" || m["wanInterfaces"] != "" {
+		t.Fatalf("%v", m)
+	}
+	if u := m["unknownWireless"].([]any); len(u) != 1 || u[0] != "wlan9" {
+		t.Fatalf("unknownWireless %v", u)
+	}
+	m = post(`{"wanInterfaces":"wan_eth1"}`)
+	if m["wanInterfaces"] != "wan_eth1" || m["wirelessInterfaces"] != "ether3_ap, wlan9" {
+		t.Fatalf("wan post changed wireless: %v", m)
+	}
+	m = post(`{}`)
+	if m["wanInterfaces"] != "wan_eth1" || m["wirelessInterfaces"] != "ether3_ap, wlan9" {
+		t.Fatalf("empty post changed settings: %v", m)
+	}
+	m = post(`{"wirelessInterfaces":""}`)
+	if m["wanInterfaces"] != "wan_eth1" || m["wirelessInterfaces"] != "" || len(m["unknownWireless"].([]any)) != 0 {
+		t.Fatalf("clear wireless: %v", m)
+	}
+	post(`{"wirelessInterfaces":"wlan9"}`)
+	g := decode(t, e.do(httptest.NewRequest("GET", "/api/settings", nil), c)).(map[string]any)
+	if got := strings.Join(keys(g), ","); got != "unknown,unknownWireless,wanInterfaces,wirelessInterfaces" {
+		t.Fatalf("get keys %s", got)
+	}
+	if g["wirelessInterfaces"] != "wlan9" || g["wanInterfaces"] != "wan_eth1" {
+		t.Fatalf("%v", g)
+	}
+	if u := g["unknownWireless"].([]any); len(u) != 1 || u[0] != "wlan9" {
+		t.Fatalf("get unknownWireless %v", u)
 	}
 }
 

@@ -48,6 +48,7 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 
 	mux.Handle("GET /api/dashboard", protect(http.HandlerFunc(s.apiDashboard)))
 	mux.Handle("GET /api/interfaces", protect(http.HandlerFunc(s.apiInterfaces)))
+	mux.Handle("GET /api/clients", protect(http.HandlerFunc(s.apiClients)))
 	mux.Handle("GET /api/settings", protect(http.HandlerFunc(s.apiGetSettings)))
 	mux.Handle("POST /api/settings", protect(http.HandlerFunc(s.apiPostSettings)))
 
@@ -96,22 +97,28 @@ type wanJSON struct {
 	Unknown    []string `json:"unknown"`
 }
 
+type clientCountJSON struct {
+	Wired    int `json:"wired"`
+	Wireless int `json:"wireless"`
+}
+
 type dashboardJSON struct {
-	Identity     string   `json:"identity"`
-	Board        string   `json:"board"`
-	Version      string   `json:"version"`
-	Uptime       string   `json:"uptime"`
-	CPU          int      `json:"cpu"`
-	CPUCount     int      `json:"cpuCount"`
-	Memory       usage    `json:"memory"`
-	Disk         usage    `json:"disk"`
-	TemperatureC *float64 `json:"temperatureC"`
-	TotalRxBps   float64  `json:"totalRxBps"`
-	TotalTxBps   float64  `json:"totalTxBps"`
-	WAN          *wanJSON `json:"wan"`
-	Stale        bool     `json:"stale"`
-	LastError    string   `json:"lastError"`
-	UpdatedAt    string   `json:"updatedAt"`
+	Identity     string          `json:"identity"`
+	Board        string          `json:"board"`
+	Version      string          `json:"version"`
+	Uptime       string          `json:"uptime"`
+	CPU          int             `json:"cpu"`
+	CPUCount     int             `json:"cpuCount"`
+	Memory       usage           `json:"memory"`
+	Disk         usage           `json:"disk"`
+	TemperatureC *float64        `json:"temperatureC"`
+	TotalRxBps   float64         `json:"totalRxBps"`
+	TotalTxBps   float64         `json:"totalTxBps"`
+	WAN          *wanJSON        `json:"wan"`
+	Clients      clientCountJSON `json:"clients"`
+	Stale        bool            `json:"stale"`
+	LastError    string          `json:"lastError"`
+	UpdatedAt    string          `json:"updatedAt"`
 }
 
 func nonNil(s []string) []string {
@@ -133,6 +140,13 @@ func buildDashboard(sn stats.Snapshot) dashboardJSON {
 	}
 	if !sn.UpdatedAt.IsZero() {
 		d.UpdatedAt = sn.UpdatedAt.Format(time.RFC3339)
+	}
+	for _, c := range sn.Clients {
+		if c.Wireless {
+			d.Clients.Wireless++
+		} else {
+			d.Clients.Wired++
+		}
 	}
 	if sn.WAN != nil {
 		d.WAN = &wanJSON{RxBps: sn.WAN.RxBps, TxBps: sn.WAN.TxBps,
@@ -172,9 +186,68 @@ func (s *server) apiInterfaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.sortedInterfaces())
 }
 
+type clientJSON struct {
+	MAC       string  `json:"mac"`
+	Name      string  `json:"name"`
+	IP        string  `json:"ip"`
+	Interface string  `json:"interface"`
+	VLAN      *int    `json:"vlan"`
+	SSID      string  `json:"ssid"`
+	RxBps     float64 `json:"rxBps"`
+	TxBps     float64 `json:"txBps"`
+	Rx30d     uint64  `json:"rx30d"`
+	Tx30d     uint64  `json:"tx30d"`
+}
+
+type clientsJSON struct {
+	Wired     []clientJSON `json:"wired"`
+	Wireless  []clientJSON `json:"wireless"`
+	Stale     bool         `json:"stale"`
+	Error     string       `json:"error"`
+	UpdatedAt string       `json:"updatedAt"`
+}
+
+func buildClients(sn stats.Snapshot) clientsJSON {
+	out := clientsJSON{Wired: []clientJSON{}, Wireless: []clientJSON{},
+		Stale: sn.ClientsError != "", Error: sn.ClientsError}
+	if !sn.ClientsAt.IsZero() {
+		out.UpdatedAt = sn.ClientsAt.Format(time.RFC3339)
+	}
+	for _, c := range sn.Clients {
+		j := clientJSON{MAC: c.MAC, Name: c.Name, IP: c.IP, Interface: c.Interface, SSID: c.SSID,
+			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d}
+		if c.VLAN != 0 {
+			v := c.VLAN
+			j.VLAN = &v
+		}
+		if c.Wireless {
+			out.Wireless = append(out.Wireless, j)
+		} else {
+			out.Wired = append(out.Wired, j)
+		}
+	}
+	return out
+}
+
+func (s *server) apiClients(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, buildClients(s.st.Snapshot()))
+}
+
 type settingsJSON struct {
-	WANInterfaces string   `json:"wanInterfaces"`
-	Unknown       []string `json:"unknown"`
+	WANInterfaces      string   `json:"wanInterfaces"`
+	Unknown            []string `json:"unknown"`
+	WirelessInterfaces string   `json:"wirelessInterfaces"`
+	UnknownWireless    []string `json:"unknownWireless"`
+}
+
+func newSettingsJSON(set stats.Settings, unknownWAN, unknownWireless []string) settingsJSON {
+	return settingsJSON{
+		WANInterfaces:      strings.Join(set.WANInterfaces, ", "),
+		Unknown:            nonNil(unknownWAN),
+		WirelessInterfaces: strings.Join(set.WirelessInterfaces, ", "),
+		UnknownWireless:    nonNil(unknownWireless),
+	}
 }
 
 func (s *server) apiGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -183,10 +256,7 @@ func (s *server) apiGetSettings(w http.ResponseWriter, r *http.Request) {
 	if sn.WAN != nil {
 		unknown = sn.WAN.Unknown
 	}
-	writeJSON(w, 200, settingsJSON{
-		WANInterfaces: strings.Join(s.st.Settings().WANInterfaces, ", "),
-		Unknown:       nonNil(unknown),
-	})
+	writeJSON(w, 200, newSettingsJSON(s.st.Settings(), unknown, s.st.UnknownWireless()))
 }
 
 func (s *server) apiPostSettings(w http.ResponseWriter, r *http.Request) {
@@ -204,11 +274,11 @@ func (s *server) apiPostSettings(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	set, unknown, _ := s.st.SetSettings(stats.SettingsInput{WAN: in.WANInterfaces, Wireless: in.WirelessInterfaces})
+	set, unknown, unknownWireless := s.st.SetSettings(stats.SettingsInput{WAN: in.WANInterfaces, Wireless: in.WirelessInterfaces})
 	if err := s.persistNow(); err != nil {
 		s.log.Error("persist settings failed", "err", err)
 		jsonError(w, http.StatusInternalServerError, "failed to save settings")
 		return
 	}
-	writeJSON(w, 200, settingsJSON{WANInterfaces: strings.Join(set.WANInterfaces, ", "), Unknown: nonNil(unknown)})
+	writeJSON(w, 200, newSettingsJSON(set, unknown, unknownWireless))
 }
