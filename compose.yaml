@@ -49,9 +49,9 @@ services:
       PERSIST_INTERVAL: ${PERSIST_INTERVAL:-1m}
       TZ: ${TZ:-Europe/Warsaw}
     volumes:
-      - dashboards-data:/data
+      - ${DASHBOARD_DATA_PATH:-dashboards-data}:/data
     stop_grace_period: 10s
     restart: unless-stopped
 
 volumes:
-  dashboards-data:
+  dashboards-data: 

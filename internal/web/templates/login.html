@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log in - MikroArm5 Dash</title>
+<title>Log in - MikroArm5 Dashboards</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body class="login-page">
 <form class="login-card card" method="post" action="/login">
 <div class="login-brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" class="logo-ring"/><path d="M9 22V11l7 7 7-7v11" class="logo-m"/></svg><span class="wordmark">MikroArm5<b>Dash</b></span></div>
-<p class="login-sub">Sign in to your router dashboard</p>
+<p class="login-sub">Sign in to your router dashboards</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <label for="username">Username</label>
 <input type="text" id="username" name="username" autocomplete="username" required autofocus>
