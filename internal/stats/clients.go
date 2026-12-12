@@ -205,3 +205,50 @@ func ipLess(a, b string) bool {
 	}
 	return a < b
 }
+
+// connKey identifies a tracked connection. RouterOS reuses .id values, so the
+// endpoints are part of the key: a reused id with new endpoints is new.
+func connKey(c routeros.Connection) string {
+	return c.ID + "|" + c.Src + "|" + c.ReplySrc
+}
+
+// attribute turns connection-tracking counters into per-MAC byte deltas from
+// the client's point of view (Rx = download). last and next hold the raw
+// counters per connKey as {Rx: repl, Tx: orig}. With baseline set nothing is
+// credited and only next is built.
+func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool,
+	ipToMAC map[string]string) (perMAC map[string]Bytes, next map[string]Bytes) {
+	perMAC = map[string]Bytes{}
+	next = make(map[string]Bytes, len(conns))
+	credit := func(mac string, rx, tx uint64) {
+		b := perMAC[mac]
+		b.Rx += rx
+		b.Tx += tx
+		perMAC[mac] = b
+	}
+	for _, c := range conns {
+		k := connKey(c)
+		cur := Bytes{Rx: c.ReplBytes, Tx: c.OrigBytes}
+		prev, seen := last[k]
+		next[k] = cur
+		if baseline {
+			continue
+		}
+		if !seen {
+			prev = Bytes{}
+		}
+		dRepl, dOrig := delta(cur.Rx, prev.Rx), delta(cur.Tx, prev.Tx)
+		if dRepl == 0 && dOrig == 0 {
+			continue
+		}
+		src, srcOK := ipToMAC[c.Src]
+		dst, dstOK := ipToMAC[c.ReplySrc]
+		if srcOK {
+			credit(src, dRepl, dOrig)
+		}
+		if dstOK && (!srcOK || dst != src) {
+			credit(dst, dOrig, dRepl)
+		}
+	}
+	return perMAC, next
+}
