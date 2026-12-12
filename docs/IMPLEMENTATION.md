@@ -1,6 +1,6 @@
 # Implementation guide
 
-mikroarm5-dashboards is a stdlib-only Go 1.27 web application (no third-party modules) that polls the RouterOS REST API of the router it runs on and renders three dashboards. It is built as a `FROM scratch` linux/arm/v5 image (about 10 MB) for MikroTik devices such as the hEX S (E60iUGS, `architecture-name=arm`).
+mikroarm5-dashboards is a stdlib-only Go 1.27 web application (no third-party modules) that polls the RouterOS REST API of the router it runs on and renders four pages (dashboard, network, clients, settings). It is built as a `FROM scratch` linux/arm/v5 image (about 10 MB) for MikroTik devices such as the hEX S (E60iUGS, `architecture-name=arm`).
 
 ## Architecture and data flow
 
@@ -30,8 +30,8 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 | `cmd/mikroarm5-dashboards` | Wiring, signal handling, JSON slog logging to stdout. Embeds `time/tzdata` so `TZ` works in the scratch image. |
 | `cmd/fakerouteros` | Dev-only fake RouterOS REST server (flags `-listen :18080 -user admin -pass admin`). Used by local dev and the smoke test. |
 | `internal/config` | Reads and validates environment variables; collects all errors; `String()` redacts passwords. |
-| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake, `testdata/real` holds scrubbed real responses. |
-| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). |
+| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, plus the six client tables listed under "Connected clients"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake, `testdata/real` holds scrubbed real responses. |
+| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`) and the connection-tracking accounting (`attribute`). |
 | `internal/storage` | Atomic JSON persistence: write `state.json.tmp`, fsync, rename. |
 | `internal/auth` | Constant-time credential check against env credentials, in-memory sessions (24 h), middleware (redirect to `/login` for pages, 401 JSON for `/api/*`). |
 | `internal/web` | Routes, JSON API, HTML templates and static assets (all `go:embed`), security headers. |
@@ -42,11 +42,12 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 |---|---|---|
 | `GET /healthz` | no | Returns `ok`; used by the smoke test. |
 | `GET /login`, `POST /login`, `POST /logout`, `GET /static/*` | no | Login form, session handling, embedded assets. |
-| `GET /`, `/network`, `/settings` | yes | HTML pages. |
+| `GET /`, `/network`, `/clients`, `/settings` | yes | HTML pages. |
 | `GET /api/dashboard` | yes | Dashboard snapshot. |
 | `GET /api/interfaces` | yes | Interface table. |
-| `GET /api/settings` | yes | WAN list. |
-| `POST /api/settings` | yes | Save WAN list; requires `Content-Type: application/json`, body limited. |
+| `GET /api/clients` | yes | Connected clients, split into wired and wireless. |
+| `GET /api/settings` | yes | WAN and wireless AP lists. |
+| `POST /api/settings` | yes | Save WAN and/or wireless AP list; requires `Content-Type: application/json`, body limited. |
 
 All `/api/*` responses use `Cache-Control: no-store`. Unauthenticated `/api/*` requests get `401`.
 
@@ -66,6 +67,7 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
   "totalRxBps": 4415549.5,
   "totalTxBps": 4398112.3,
   "wan": {"rxBps": 1998016.5, "txBps": 2398259.3, "interfaces": ["wan_eth1"], "unknown": []},
+  "clients": {"wired": 7, "wireless": 7},
   "stale": false, "lastError": "", "updatedAt": "2026-12-11T20:10:36Z"
 }
 ```
@@ -81,13 +83,31 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
 
 `rx30d`/`tx30d` are bytes.
 
-`GET /api/settings` and `POST /api/settings` (body `{"wanInterfaces": "wan_eth1, ether2"}`):
+`clients` holds the lengths of the two lists in `/api/clients` and drives the home "Connected clients" tile.
+
+`GET /api/clients`:
 
 ```json
-{"wanInterfaces": "wan_eth1", "unknown": []}
+{
+  "wired": [{"mac": "02:00:00:00:00:02", "name": "client-2", "ip": "12.0.10.250",
+             "interface": "ether4_sw_biuro", "vlan": 10, "ssid": "",
+             "rxBps": 50124.8, "txBps": 16719.5, "rx30d": 227362, "tx30d": 953298}],
+  "wireless": [{"mac": "02:00:00:00:00:08", "name": "client-5", "ip": "12.0.1.248",
+                "interface": "ether3_ap", "vlan": null, "ssid": "",
+                "rxBps": 5345285.1, "txBps": 53329.0, "rx30d": 22410669, "tx30d": 465740}],
+  "stale": false, "error": "", "updatedAt": "2026-12-12T20:12:06Z"
+}
 ```
 
-Names are split on commas, trimmed and de-duplicated. Unknown names are kept and reported, not rejected.
+`vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (RX = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is used as the row key; it is not shown as a column.
+
+`GET /api/settings` and `POST /api/settings` (body `{"wanInterfaces": "wan_eth1, ether2", "wirelessInterfaces": "ether3_ap"}`):
+
+```json
+{"wanInterfaces": "wan_eth1", "unknown": [], "wirelessInterfaces": "ether3_ap", "unknownWireless": []}
+```
+
+Both body fields are optional; an omitted field keeps its current value. Names are split on commas, trimmed and de-duplicated. Unknown names are kept and reported (`unknown` for WAN, `unknownWireless` for wireless), not rejected.
 
 ## Persistence format
 
@@ -96,15 +116,16 @@ Names are split on commas, trimmed and de-duplicated. Unknown names are kept and
 ```json
 {
   "version": 1,
-  "settings": {"wanInterfaces": ["wan_eth1"]},
+  "settings": {"wanInterfaces": ["wan_eth1"], "wirelessInterfaces": ["ether3_ap"]},
   "daily": {"ether3_ap": {"2026-12-10": {"rx": 123, "tx": 456}, "2026-12-11": {"rx": 1, "tx": 2}}},
+  "clientDaily": {"02:00:00:00:00:08": {"2026-12-12": {"rx": 22410669, "tx": 465740}}},
   "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}},
   "lastUptimeSeconds": 6418,
   "countersAt": "2026-12-11T12:00:00Z"
 }
 ```
 
-Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection.
+Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted.
 
 Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsyncs it, renames it over `state.json` and fsyncs the directory. Saves are serialised by a mutex in storage and in the collector (`PersistNow` is called from the collector goroutine and from `POST /api/settings`). If `state.json` is corrupt at startup it is renamed to `state.json.corrupt-<unix>` and the app starts with fresh state.
 
@@ -121,6 +142,42 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 - Counters of interfaces absent from a poll are dropped from `lastCounters`; if the interface returns it is baseline-only. Its daily history stays until it ages out.
 - `/system/health` and `/system/identity` failures are non-fatal: the poll still succeeds (temperature is nil, identity keeps its last value). Unparseable health entries are skipped. Identity is fetched on the first poll and then every 12th poll; `/interface` is requested with `.proplist` to reduce router load.
 - A failed poll (resource or interfaces) keeps the previous snapshot, sets `stale` and `lastError`, and does not touch counters or buckets.
+
+## Connected clients
+
+Each poll also calls `Client.Clients()`, which makes six GETs (all with `.proplist`):
+
+| REST path | Used fields | Notes |
+|---|---|---|
+| `/ip/dhcp-server/lease` | `mac-address`, `active-mac-address`, `address`, `active-address`, `host-name`, `comment`, `status`, `disabled` | Name and IP. `status=bound` means an active lease; leases last hours, so a lease alone does not mean the client is connected. |
+| `/ip/arp` | `address`, `mac-address`, `interface`, `status`, `complete`, `invalid`, `disabled` | `interface` is the L3 interface (`lan_bridge`, `vlan10`, ...), used for the VLAN. |
+| `/interface/bridge/host` | `mac-address`, `on-interface`, `interface`, `vid`, `local`, `invalid`, `disabled` | `on-interface` is the physical port. One MAC can appear once per `vid`. `local=true` entries are the router's own MACs. |
+| `/interface/vlan` | `name`, `vlan-id` | Maps `vlan10` to `10`. |
+| `/interface/wifi/registration-table` | `mac-address`, `interface`, `ssid` | Empty on routers without a radio or CAPsMAN. A 4xx (package missing) is treated as an empty list. |
+| `/ip/firewall/connection` | `.id`, `src-address`, `reply-src-address`, `orig-bytes`, `repl-bytes` | Per-client traffic. `orig-bytes` already includes FastTracked bytes. Addresses can be `ip` or `ip:port`; the port is stripped. |
+
+Merge rules (`mergeClients`, pure function, keyed by MAC):
+
+- **Identity:** the MAC address, so 30-day history follows a device across IP changes.
+- **Connected:** the MAC has an IPv4 address (from ARP or a bound lease) **and** at least one of: a non-local, valid bridge host entry; a Wi-Fi registration entry; a complete ARP entry with status `reachable`/`delay`/`probe`/`stale` plus a DHCP lease. Bridge MACs without any IP and ARP-only neighbours without a lease (for example the upstream gateway) are not listed.
+- **Name:** lease `comment`, else lease `host-name`, else empty.
+- **IP:** `active-address` of a bound lease, else the ARP `address`. Non-bound leases are used only for the name.
+- **Interface:** Wi-Fi registration `interface`, else bridge host `on-interface`, else ARP `interface`. With several bridge host entries: the one whose `vid` matches the client's VLAN, else the lowest `vid`, else the first.
+- **VLAN:** `vlan-id` of the VLAN interface the client's ARP entry is on, otherwise `null`.
+- **Wireless vs wired:** wireless if the MAC is in the Wi-Fi registration table or its interface is in the "Wireless Access Point interfaces" setting; otherwise wired.
+- **Wi-Fi name:** `ssid` from the registration table; empty for clients behind a standalone AP, which the router cannot know about.
+
+Traffic attribution (`attribute`, called from `Collector.applyClients`):
+
+- Per connection (keyed by `.id` plus both endpoints, because RouterOS reuses `.id` values): `delta = current - last`. A new connection counts its full bytes; a counter drop counts the current value.
+- Strip the port from `src-address`. If that IP belongs to a client, the client's TX += orig delta and RX += repl delta (connections the client started).
+- Strip the port from `reply-src-address`. If that IP is a different client (dst-nat, inter-VLAN, inbound), its RX += orig delta and TX += repl delta.
+- The first successful client poll after start, and the first after a router reboot, is baseline only: no bytes, rate 0. Rates are `bytes * 8 / seconds since previous poll`.
+- Deltas go into `clientDaily` (same `YYYY-MM-DD` local-day buckets and 30-day pruning as interfaces) and are saved with the rest of the state.
+
+Failure handling: if any client table fails (except a 4xx from the Wi-Fi table), `Clients()` returns an error. The collector logs it, keeps the hardware/interface snapshot, keeps the previous client list and sets the client error (`stale`/`error` in `/api/clients`).
+
+Router load: six extra GETs per poll. Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
 
 ## Configuration
 
@@ -142,7 +199,7 @@ Invalid configuration prints all errors and exits with code 1.
 ## UI notes
 
 - Server-rendered Go templates plus one `app.css` (about 12 KB) and one `app.js` (about 14 KB), all embedded in the binary. No external fonts, CDNs or frameworks; gauges, chart and bars are inline SVG built by `app.js`.
-- Pages poll `/api/dashboard` or `/api/interfaces` periodically with `fetch` and update in place. A 401 sends the browser to `/login`.
+- Pages poll `/api/dashboard`, `/api/interfaces` or `/api/clients` periodically with `fetch` and update in place. A 401 sends the browser to `/login`.
 - Security headers on every response: `Content-Security-Policy: default-src 'self'; img-src 'self' data:`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. There is no inline script or style, which the CSP requires.
 - Session cookie `session`: random token, `HttpOnly`, `SameSite=Strict`, 24 h, kept in memory (all users must log in again after a restart). No `Secure` flag because the app speaks plain HTTP on the LAN.
 - Screenshots: `docs/proof/screenshots/` (fake router) and `docs/proof/screenshots/real/` (real hEX S).
@@ -150,7 +207,7 @@ Invalid configuration prints all errors and exits with code 1.
 ## Testing strategy
 
 - `go test ./... -race` and `go vet ./...`: unit tests for config, client (against real scrubbed fixtures and a fake server), storage, collector math (resets, baselines, restarts, day rollover, pruning, physical-only total, WAN), auth and the HTTP layer.
-- `./scripts/docker-smoke.sh`: builds the image, runs it under QEMU `linux/arm/v5` against `cmd/fakerouteros`, and asserts healthz, login, non-zero rates, settings save, `state.json` written and surviving a restart. Output goes to `docs/proof/api/`.
+- `./scripts/docker-smoke.sh`: builds the image, runs it under QEMU `linux/arm/v5` against `cmd/fakerouteros`, and asserts healthz, login, non-zero rates, settings save, wired and wireless clients with a non-zero rate, dashboard client counts matching `/api/clients`, `state.json` written (with `clientDaily`) and settings (WAN and wireless) surviving a restart. Output goes to `docs/proof/api/`.
 - Real-router verification (task 10): the armv5 image run against a real RouterOS 7.25.3 hEX S; evidence in `docs/proof/api/real/` and `docs/proof/screenshots/real/`.
 - `./scripts/build-image.sh` produces `dist/mikroarm5-dashboards-armv5.tar` (classic `docker save` layout via `scripts/to-classic-archive.py`, because RouterOS handles the hybrid OCI/docker archive from modern buildx inconsistently) and `dist/mikroarm5-dashboards-armv5-oci.tar` (raw buildx output, fallback).
 
@@ -165,4 +222,6 @@ Invalid configuration prints all errors and exits with code 1.
 - Rates are averages between polls; the dashboard traffic chart is built in the browser from polled values and is not persisted.
 - Up to `PERSIST_INTERVAL` of bucket data is lost on abrupt power loss.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.
+- Per-client traffic comes from connection tracking, so: (1) client-to-client traffic inside the same bridge/VLAN is switched in hardware, never reaches conntrack, and is not counted; (2) the final delta of a connection that closes between two polls is lost; (3) traffic while the app is down is not counted (connection counters are kept in memory only); (4) IPv4 only.
+- Clients whose bridge host entry has aged out but who still have a stale ARP entry and a lease are listed with the L3 interface (e.g. `lan_bridge`) and therefore as wired, even if they are behind a wireless AP.
 - Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, optional read-only mode without persisted settings.

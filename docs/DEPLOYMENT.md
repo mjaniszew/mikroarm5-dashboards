@@ -54,6 +54,8 @@ The REST API needs both the `rest-api` and `api` policies (without `api` request
 
 `address=` on the user rejects logins from anywhere but the container subnet (such requests get `401`). Use these credentials as `ROUTER_USER` / `ROUTER_PASSWORD`.
 
+The `read` policy is also enough for the Clients page: it covers every table the app reads (`/ip/dhcp-server/lease`, `/ip/arp`, `/interface/bridge/host`, `/interface/vlan`, `/interface/wifi/registration-table` and `/ip/firewall/connection`). No router configuration change is needed for per-client traffic; FastTracked bytes are already included in the connection counters.
+
 ## 3. Web service for REST, restricted to the container subnet
 
 REST is served by the `www` (HTTP) or `www-ssl` (HTTPS) service. In RouterOS 7.25 the property is `available-from` (the old `address=` is a deprecated alias).
@@ -168,6 +170,8 @@ Upload the new tar, then repeat the `/container/add ...` and `/container/start` 
 | Dashboard loads but the "stale" pill shows | The REST call fails; `lastError` in `/api/dashboard` says why. `401`/`403`: wrong `ROUTER_USER`/`ROUTER_PASSWORD`, group lacks `read,api,rest-api`, or the user's `address` does not include `172.17.0.2`. Timeout/refused: `www` disabled, wrong `ROUTER_ADDRESS`/port, `available-from` not covering `172.17.0.0/24`, firewall input rule missing. `403 Forbidden` page: REST disabled for plain HTTP in `/ip/service/webserver`. |
 | Cannot reach the dashboard from the LAN | dst-nat and forward accept rules, rule order, `/ip/firewall/connection/print`, container running (`/container/print`). |
 | 30-day totals roll over at the wrong hour | `TZ` not set (defaults to UTC). |
+| Clients page empty or a device missing | `error` in `/api/clients` says why if a table cannot be read (check the user group as for the stale pill). A device is listed only if it has an IPv4 address and the router sees it: a bridge host entry, a Wi-Fi registration, or a live ARP entry plus a DHCP lease. Devices with a static IP and no traffic, or only on IPv6, can be missing. Clients behind a standalone AP show up as wired until the AP's port is added under Settings, "Wireless Access Point interfaces". |
+| Client traffic looks too low | Traffic between two clients in the same bridge/VLAN is switched in hardware and never seen by connection tracking, so it is not counted; only traffic routed by the router (internet, inter-VLAN) is. |
 | WAN section missing | Set the WAN interface names in Settings; the section is hidden when the list is empty. Unknown names are flagged in Settings. |
 | Settings/history lost after upgrade | The mount was not reused or `DATA_DIR` was changed; the state file is `/data/state.json`. |
 
