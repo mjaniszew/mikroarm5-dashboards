@@ -30,7 +30,7 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 | `cmd/mikroarm5-dashboards` | Wiring, signal handling, JSON slog logging to stdout. Embeds `time/tzdata` so `TZ` works in the scratch image. |
 | `cmd/fakerouteros` | Dev-only fake RouterOS REST server (flags `-listen :18080 -user admin -pass admin`). Used by local dev and the smoke test. |
 | `internal/config` | Reads and validates environment variables; collects all errors; `String()` redacts passwords. |
-| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, plus the six client tables listed under "Connected clients"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake, `testdata/real` holds scrubbed real responses. |
+| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, plus the seven client tables listed under "Connected clients"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake, `testdata/real` holds scrubbed real responses. |
 | `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`) and the connection-tracking accounting (`attribute`). |
 | `internal/storage` | Atomic JSON persistence: write `state.json.tmp`, fsync, rename. |
 | `internal/auth` | Constant-time credential check against env credentials, in-memory sessions (24 h), middleware (redirect to `/login` for pages, 401 JSON for `/api/*`). |
@@ -119,13 +119,14 @@ Both body fields are optional; an omitted field keeps its current value. Names a
   "settings": {"wanInterfaces": ["wan_eth1"], "wirelessInterfaces": ["ether3_ap"]},
   "daily": {"ether3_ap": {"2026-12-10": {"rx": 123, "tx": 456}, "2026-12-11": {"rx": 1, "tx": 2}}},
   "clientDaily": {"02:00:00:00:00:08": {"2026-12-12": {"rx": 22410669, "tx": 465740}}},
+  "clientPorts": {"02:00:00:00:00:08": {"port": "ether3_ap", "day": "2026-12-12"}},
   "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}},
   "lastUptimeSeconds": 6418,
   "countersAt": "2026-12-11T12:00:00Z"
 }
 ```
 
-Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted.
+Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) `clientPorts` (last bridge port per MAC and the day it was seen) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted.
 
 Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsyncs it, renames it over `state.json` and fsyncs the directory. Saves are serialised by a mutex in storage and in the collector (`PersistNow` is called from the collector goroutine and from `POST /api/settings`). If `state.json` is corrupt at startup it is renamed to `state.json.corrupt-<unix>` and the app starts with fresh state.
 
@@ -145,13 +146,14 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 
 ## Connected clients
 
-Each poll also calls `Client.Clients()`, which makes six GETs (all with `.proplist`):
+Each poll also calls `Client.Clients()`, which makes seven GETs (all with `.proplist`):
 
 | REST path | Used fields | Notes |
 |---|---|---|
-| `/ip/dhcp-server/lease` | `mac-address`, `active-mac-address`, `address`, `active-address`, `host-name`, `comment`, `status`, `disabled` | Name and IP. `status=bound` means an active lease; leases last hours, so a lease alone does not mean the client is connected. |
-| `/ip/arp` | `address`, `mac-address`, `interface`, `status`, `complete`, `invalid`, `disabled` | `interface` is the L3 interface (`lan_bridge`, `vlan10`, ...), used for the VLAN. |
-| `/interface/bridge/host` | `mac-address`, `on-interface`, `interface`, `vid`, `local`, `invalid`, `disabled` | `on-interface` is the physical port. One MAC can appear once per `vid`. `local=true` entries are the router's own MACs. |
+| `/ip/dhcp-server/lease` | `mac-address`, `active-mac-address`, `address`, `active-address`, `host-name`, `comment`, `status`, `server`, `active-server`, `disabled` | Name, IP and DHCP server. Leases have no bridge-port property (WinBox derives its "Bridge Port" column from the bridge host table). |
+| `/ip/dhcp-server` | `name`, `interface` | Maps a lease's server to the interface it serves (`lan_bridge`, `vlan10`, ...), used for the VLAN. |
+| `/ip/arp` | `address`, `mac-address`, `interface`, `status`, `complete`, `invalid`, `disabled` | `interface` is the L3 interface (`lan_bridge`, `vlan10`, ...), used only for the VLAN of clients without a lease. |
+| `/interface/bridge/host` | `mac-address`, `on-interface`, `interface`, `vid`, `local`, `invalid`, `disabled` | `on-interface` is the physical port. One MAC can appear once per `vid`. `local=true` entries are the router's own MACs. Entries age out when a device is idle. |
 | `/interface/vlan` | `name`, `vlan-id` | Maps `vlan10` to `10`. |
 | `/interface/wifi/registration-table` | `mac-address`, `interface`, `ssid` | Empty on routers without a radio or CAPsMAN. A 4xx (package missing) is treated as an empty list. |
 | `/ip/firewall/connection` | `.id`, `src-address`, `reply-src-address`, `orig-bytes`, `repl-bytes` | Per-client traffic. `orig-bytes` already includes FastTracked bytes. Addresses can be `ip` or `ip:port`; the port is stripped. |
@@ -159,12 +161,13 @@ Each poll also calls `Client.Clients()`, which makes six GETs (all with `.propli
 Merge rules (`mergeClients`, pure function, keyed by MAC):
 
 - **Identity:** the MAC address, so 30-day history follows a device across IP changes.
-- **Connected:** the MAC has an IPv4 address (from ARP or a bound lease) **and** at least one of: a non-local, valid bridge host entry; a Wi-Fi registration entry; a complete ARP entry with status `reachable`/`delay`/`probe`/`stale` plus a DHCP lease. Bridge MACs without any IP and ARP-only neighbours without a lease (for example the upstream gateway) are not listed.
+- **Bound leases are primary:** every lease with `status=bound` and an address is a connected client (IP = `active-address`, server = `active-server`, else `server`). Non-bound leases are used only for the name of an ARP-only client.
+- **Static-IP clients:** an ARP entry that is complete with status `reachable`/`delay`/`probe`/`stale`, whose IP is not a bound lease IP and whose MAC is not already a lease client, is a client only if the MAC has a bridge port (current host entry or remembered) or a Wi-Fi registration. WAN gateways and other neighbours without a bridge port (e.g. `192.168.0.1` on `lte1`) and bridge MACs without any IP are not listed.
 - **Name:** lease `comment`, else lease `host-name`, else empty.
-- **IP:** `active-address` of a bound lease, else the ARP `address`. Non-bound leases are used only for the name.
-- **Interface:** Wi-Fi registration `interface`, else bridge host `on-interface`, else ARP `interface`. With several bridge host entries: the one whose `vid` matches the client's VLAN, else the lowest `vid`, else the first.
-- **VLAN:** `vlan-id` of the VLAN interface the client's ARP entry is on, otherwise `null`.
-- **Wireless vs wired:** wireless if the MAC is in the Wi-Fi registration table or its interface is in the "Wireless Access Point interfaces" setting; otherwise wired.
+- **Interface (bridge port only):** Wi-Fi registration `interface`, else the current bridge host `on-interface`, else the remembered port, else empty (`-`). With several host entries: the one whose `vid` matches the client's VLAN, else the lowest `vid`, else the first. Host entries whose port is a bridge (`/interface` type `bridge`, from the same poll) and local entries are ignored, and the ARP L3 interface is never used.
+- **Remembered ports:** on each successful client poll the current host port of every MAC (same `vid` preference) is stored in `clientPorts` with today's date. Entries not seen for 30 days are pruned before the merge.
+- **VLAN:** `vlan-id` of the lease's DHCP server interface when that is a `/interface/vlan`; for ARP-only clients, of the ARP interface. Otherwise `null`.
+- **Wireless vs wired:** wireless if the MAC is in the Wi-Fi registration table or its interface (current or remembered port) is in the "Wireless Access Point interfaces" setting; otherwise wired.
 - **Wi-Fi name:** `ssid` from the registration table; empty for clients behind a standalone AP, which the router cannot know about.
 
 Traffic attribution (`attribute`, called from `Collector.applyClients`):
@@ -177,7 +180,7 @@ Traffic attribution (`attribute`, called from `Collector.applyClients`):
 
 Failure handling: if any client table fails (except a 4xx from the Wi-Fi table), `Clients()` returns an error. The collector logs it, keeps the hardware/interface snapshot, keeps the previous client list and sets the client error (`stale`/`error` in `/api/clients`).
 
-Router load: six extra GETs per poll. Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
+Router load: seven extra GETs per poll. Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
 
 ## Configuration
 
@@ -223,5 +226,5 @@ Invalid configuration prints all errors and exits with code 1.
 - Up to `PERSIST_INTERVAL` of bucket data is lost on abrupt power loss.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.
 - Per-client traffic comes from connection tracking, so: (1) client-to-client traffic inside the same bridge/VLAN is switched in hardware, never reaches conntrack, and is not counted; (2) the final delta of a connection that closes between two polls is lost; (3) traffic while the app is down is not counted (connection counters are kept in memory only); (4) IPv4 only.
-- Clients whose bridge host entry has aged out but who still have a stale ARP entry and a lease are listed with the L3 interface (e.g. `lan_bridge`) and therefore as wired, even if they are behind a wireless AP.
+- A client whose bridge host entry has aged out is shown with its remembered port (and as wireless when that port is in the AP setting). If its port was never seen since the app started keeping `clientPorts` (or not in the last 30 days), the interface is empty (`-`) and it counts as wired until it sends traffic again, even if it is behind a wireless AP.
 - Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, optional read-only mode without persisted settings.

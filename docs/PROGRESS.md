@@ -4,8 +4,8 @@ Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 Plan (connected clients): docs/superpowers/plans/2026-12-12-add-connected-clients.md
 
 ## Current
-- Task: Connected clients done – awaiting user review
-- Next step: user reviews the real-router client screenshots in /tmp/clients-real/ and decides whether real names may be committed; code review
+- Task: Clients addendum (lease-first merge, bridge ports) – Tasks A and B done
+- Next step: Task C – docker smoke test and real-router re-run to confirm the Apple Watch shows as wireless on ether3_ap
 - Blockers: none
 
 ## Log
@@ -31,3 +31,4 @@ Plan (connected clients): docs/superpowers/plans/2026-12-12-add-connected-client
 | 2026-12-12 | Clients 9 – Docker smoke | 8e94686 | smoke passes (armv5 image 10.5MB): wired+wireless clients, rxBps>0, counts match, wireless setting + clientDaily survive restart; screenshots clients.png, clients-no-wireless.png, home.png, settings.png |
 | 2026-12-12 | Clients 10 – Real router | 9a93e69 | 7 wired + 7 wireless (wireless = ether3_ap); scrubbed API + log in docs/proof/api/real. Cross-check: every bound lease is listed; not listed by design: 3 `waiting` leases, 1 bridge MAC without IP on ether3_ap, 1 ARP-only vlan20 neighbour without lease, gateways on lte1/wan_eth1. Two leased clients without a bridge host entry show `lan_bridge` and count as wired. Real screenshots kept out of git pending user approval. |
 | 2026-12-12 | Clients 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, README |
+| 2026-12-12 | Clients addendum – lease-first merge and bridge ports | see git log (`fix(routeros)`, `fix(stats)`, `docs:`) | Fixes the Apple Watch behind ether3_ap shown as wired on `lan_bridge`: bound leases are primary, interface is a bridge port only (Wi-Fi, current host, remembered `clientPorts`), never a bridge or the ARP interface; VLAN from the lease's DHCP server; static-ARP clients need a bridge port. Smoke test and real-router re-run not done yet (Task C). |
