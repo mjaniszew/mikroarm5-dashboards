@@ -15,7 +15,7 @@ func TestFakeRouter(t *testing.T) {
 	f := fake.New()
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	c := routeros.New(srv.URL+"/rest", "admin", "admin")
 	ctx := context.Background()
 
 	before, err := c.Interfaces(ctx)
@@ -44,7 +44,7 @@ func TestFakeRouter(t *testing.T) {
 	if n, err := c.Identity(ctx); err != nil || n != "hEXer" {
 		t.Errorf("identity %q %v", n, err)
 	}
-	bad := routeros.New(srv.URL+"/rest", "admin", "nope", false)
+	bad := routeros.New(srv.URL+"/rest", "admin", "nope")
 	if _, err := bad.Resource(ctx); !errors.Is(err, routeros.ErrUnauthorized) {
 		t.Errorf("err %v", err)
 	}

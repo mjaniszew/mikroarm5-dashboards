@@ -64,7 +64,7 @@ func run() int {
 		st.Import(p)
 	}
 
-	client := routeros.New(cfg.BaseURL(), cfg.RouterUser, cfg.RouterPassword, cfg.RouterInsecureTLS)
+	client := routeros.New(cfg.BaseURL(), cfg.RouterUser, cfg.RouterPassword)
 	persist := func(p stats.Persisted) error { return storage.Save(cfg.DataDir, p) }
 	col := stats.NewCollector(client, st, persist, cfg.PollInterval, cfg.PersistInterval, nil, logger)
 

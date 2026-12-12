@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -17,7 +16,6 @@ type Config struct {
 	RouterPassword    string
 	RouterAddress     string
 	RouterScheme      string
-	RouterInsecureTLS bool
 	ListenAddr        string
 	DataDir           string
 	PollInterval      time.Duration
@@ -66,11 +64,6 @@ func Load() (Config, error) {
 	if c.RouterScheme != "http" && c.RouterScheme != "https" {
 		errs = append(errs, fmt.Errorf("ROUTER_SCHEME: must be http or https, got %q", c.RouterScheme))
 	}
-	b, err := strconv.ParseBool(getenv("ROUTER_INSECURE_TLS", "false"))
-	if err != nil {
-		errs = append(errs, fmt.Errorf("ROUTER_INSECURE_TLS: invalid bool: %v", err))
-	}
-	c.RouterInsecureTLS = b
 	c.PollInterval = dur("POLL_INTERVAL", "5s")
 	c.PersistInterval = dur("PERSIST_INTERVAL", "10m")
 

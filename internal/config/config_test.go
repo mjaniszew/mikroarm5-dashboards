@@ -13,7 +13,7 @@ var required = map[string]string{
 	"ROUTER_PASSWORD":    "routersecret-abc",
 }
 
-var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL"}
+var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL"}
 
 func setEnv(t *testing.T, extra map[string]string, skip string) {
 	t.Helper()
@@ -39,7 +39,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
+	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" ||
 		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
 		c.PollInterval != 5*time.Second || c.PersistInterval != 10*time.Minute {
 		t.Fatalf("bad defaults: %+v", c)
@@ -72,8 +72,6 @@ func TestInvalidAndValid(t *testing.T) {
 		{"persist zero", map[string]string{"PERSIST_INTERVAL": "0s"}, "PERSIST_INTERVAL"},
 		{"scheme ftp", map[string]string{"ROUTER_SCHEME": "ftp"}, "ROUTER_SCHEME"},
 		{"scheme https", map[string]string{"ROUTER_SCHEME": "https"}, ""},
-		{"insecure maybe", map[string]string{"ROUTER_INSECURE_TLS": "maybe"}, "ROUTER_INSECURE_TLS"},
-		{"insecure true", map[string]string{"ROUTER_INSECURE_TLS": "true"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

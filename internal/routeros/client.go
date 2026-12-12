@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,10 +22,19 @@ type HTTPClient struct {
 var _ Client = (*HTTPClient)(nil)
 
 // New creates a client. baseURL looks like "http://192.168.88.1/rest".
-func New(baseURL, user, password string, insecureTLS bool) *HTTPClient {
+//
+// For https the router's certificate is not checked against any certificate
+// authority: RouterOS www-ssl normally uses a self-signed certificate. The
+// router must still present a certificate (see verifyRouterCert).
+func New(baseURL, user, password string) *HTTPClient {
 	tr := &http.Transport{
-		Proxy:           nil,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: insecureTLS}, //nolint:gosec // opt-in for self-signed routers
+		Proxy: nil,
+		TLSClientConfig: &tls.Config{
+			// Chain/authority verification is skipped on purpose (self-signed
+			// router certificates); VerifyConnection still runs.
+			InsecureSkipVerify: true, //nolint:gosec // see comment above
+			VerifyConnection:   verifyRouterCert,
+		},
 	}
 	return &HTTPClient{
 		base: strings.TrimRight(baseURL, "/"),
@@ -210,4 +220,14 @@ func parseUptime(s string) (time.Duration, error) {
 		total += time.Duration(n) * unit
 	}
 	return total, nil
+}
+
+// verifyRouterCert accepts any certificate, including self-signed ones from an
+// unknown authority, but rejects a TLS connection where the router presented
+// no certificate at all.
+func verifyRouterCert(cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 {
+		return errors.New("routeros: router presented no TLS certificate")
+	}
+	return nil
 }
