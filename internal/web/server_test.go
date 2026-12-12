@@ -43,6 +43,7 @@ func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 	}, nil
 }
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
+
 // Clients returns a wired laptop on ether2 and a phone behind the standalone
 // AP on ether3_ap, each with one connection whose byte counters grow per step.
 func (s *stubClient) Clients(context.Context) (routeros.ClientData, error) {
@@ -86,7 +87,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{st: stats.NewState(), stub: &stubClient{}}
 	e.clk = time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
 	now := func() time.Time { return e.clk }
-	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, nil)
+	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.col.Tick(context.Background())
 	e.tick()
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
@@ -454,7 +455,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/", "/network", "/settings"} {
+	for _, p := range []string{"/", "/network", "/clients", "/settings"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
@@ -468,6 +469,7 @@ func TestPagesAuthedActiveNav(t *testing.T) {
 	cases := []struct{ path, active, marker string }{
 		{"/", `href="/"`, `id="cpu"`},
 		{"/network", `href="/network"`, `id="ifaces"`},
+		{"/clients", `href="/clients"`, `id="wired-clients"`},
 		{"/settings", `href="/settings"`, `id="wan-input"`},
 	}
 	for _, tc := range cases {
@@ -515,6 +517,54 @@ func TestSettingsPagePrefilled(t *testing.T) {
 	body := e.do(httptest.NewRequest("GET", "/settings", nil), c).Body.String()
 	if !strings.Contains(body, `value="wan_eth1, lte1"`) || !strings.Contains(body, `id="settings-msg"`) {
 		t.Fatal("settings form not prefilled")
+	}
+}
+
+func TestClientsPage(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/clients", nil), c)
+	body := w.Body.String()
+	if w.Code != 200 {
+		t.Fatalf("%d", w.Code)
+	}
+	for _, want := range []string{`data-page="clients"`, "Wired clients", "Wireless clients",
+		`id="wired-empty"`, "No Wired Clients", `id="wireless-empty"`, "No Wireless Clients",
+		`id="wired-count"`, `id="wireless-count"`, `id="stale-banner"`, "<th>Wi-Fi</th>",
+		"Downloaded (30d)", "Uploaded (30d)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("clients page missing %q", want)
+		}
+	}
+	if strings.Count(body, "<th>Wi-Fi</th>") != 1 {
+		t.Error("Wi-Fi column should appear only in the wireless table")
+	}
+}
+
+func TestHomeClientsTile(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/", nil), c).Body.String()
+	for _, want := range []string{`id="clients-wired"`, `id="clients-wireless"`, `href="/clients"`, "Connected clients"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home missing %q", want)
+		}
+	}
+}
+
+func TestSettingsPageWirelessPrefilled(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	e.st.SetSettings(stats.SettingsInput{Wireless: ptr(`ether3_ap, "<x>"`)})
+	body := e.do(httptest.NewRequest("GET", "/settings", nil), c).Body.String()
+	for _, want := range []string{`id="wireless-input"`, `value="ether3_ap, &#34;&lt;x&gt;&#34;"`,
+		`id="wireless-form"`, `id="wireless-msg"`, `id="wireless-warn"`, "Wireless Access Point interfaces"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings missing %q", want)
+		}
+	}
+	if strings.Contains(body, `"<x>"`) {
+		t.Error("wireless value not escaped")
 	}
 }
 

@@ -12,4 +12,17 @@
 <div id="settings-warn" class="msg warn" role="alert" hidden></div>
 </form>
 </div>
+<div class="card settings">
+<div class="card-head"><h2>Wireless Access Point interfaces</h2></div>
+<form id="wireless-form" class="form">
+<label for="wireless-input">Wireless Access Point interfaces</label>
+<p class="help">Comma separated interface names, e.g. <code>ether3_ap, wifi1</code>. Clients seen on these interfaces are listed as wireless. Clients in the router's Wi-Fi registration table are always wireless.</p>
+<div class="form-row">
+<input type="text" id="wireless-input" name="wirelessInterfaces" value="{{.Wireless}}" autocomplete="off" spellcheck="false" placeholder="ether3_ap, wifi1">
+<button type="submit" id="wireless-save-btn" class="btn">Save</button>
+</div>
+<div id="wireless-msg" class="msg" role="status" hidden></div>
+<div id="wireless-warn" class="msg warn" role="alert" hidden></div>
+</form>
+</div>
 {{end}}

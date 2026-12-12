@@ -236,6 +236,10 @@
       setText('wan', txt);
       setBars(d);
     }
+    if (d.clients) {
+      setText('clients-wired', String(d.clients.wired));
+      setText('clients-wireless', String(d.clients.wireless));
+    }
     drawChart();
     renderInfo(d);
     var banner = $('stale-banner');
@@ -284,34 +288,81 @@
     setText('iface-count', list.length + ' interfaces · ' + phys + ' physical');
   }
 
-  function initSettings() {
-    var form = $('settings-form');
+  function dash(v) { return v === null || v === undefined || v === '' ? '-' : String(v); }
+
+  function renderClientList(id, list, wifi) {
+    var body = document.querySelector('#' + id + '-clients tbody');
+    if (!body) { return; }
+    body.textContent = '';
+    list.forEach(function (c) {
+      var tr = el('tr');
+      var name = td('');
+      var wrap = el('span', 'name' + (c.name ? '' : ' unnamed'), dash(c.name));
+      wrap.title = c.mac;
+      name.appendChild(wrap);
+      tr.appendChild(name);
+      tr.appendChild(td('mono', dash(c.ip)));
+      var ic = td('');
+      if (c.interface) { ic.appendChild(el('span', 'chip', c.interface)); } else { ic.textContent = '-'; }
+      tr.appendChild(ic);
+      tr.appendChild(td('num', dash(c.vlan)));
+      if (wifi) { tr.appendChild(td('', dash(c.ssid))); }
+      tr.appendChild(td('num rx', fmtBps(c.rxBps)));
+      tr.appendChild(td('num tx', fmtBps(c.txBps)));
+      tr.appendChild(td('num vol', fmtBytes(c.rx30d)));
+      tr.appendChild(td('num vol', fmtBytes(c.tx30d)));
+      body.appendChild(tr);
+    });
+    $(id + '-clients').hidden = !list.length;
+    $(id + '-empty').hidden = !!list.length;
+    setText(id + '-count', String(list.length));
+  }
+
+  function renderClients(d) {
+    renderClientList('wired', d.wired, false);
+    renderClientList('wireless', d.wireless, true);
+    var banner = $('stale-banner');
+    if (banner) { banner.hidden = !d.stale; setText('stale-msg', d.error); }
+  }
+
+  // initSettingsForm wires one settings form that posts only its own field.
+  function initSettingsForm(o) {
+    var form = $(o.form);
     if (!form) { return; }
-    var msg = $('settings-msg'), warn = $('settings-warn'), btn = $('save-btn');
+    var input = $(o.input), msg = $(o.msg), warn = $(o.warn), btn = $(o.btn);
     function show(e, cls, text) { e.className = 'msg ' + cls; e.textContent = text; e.hidden = !text; }
     function showUnknown(u) {
       show(warn, 'warn', u && u.length ? 'Not found on the router: ' + u.join(', ') + '. Check the names in RouterOS (/interface print).' : '');
     }
-    getJSON('/api/settings').then(function (s) { showUnknown(s.unknown); }).catch(function () {});
+    getJSON('/api/settings').then(function (s) { showUnknown(s[o.unknown]); }).catch(function () {});
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       btn.disabled = true;
+      var payload = {};
+      payload[o.field] = input.value;
       fetch('/api/settings', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ wanInterfaces: $('wan-input').value })
+        body: JSON.stringify(payload)
       }).then(check).then(function (r) {
         return r.json().then(function (j) { return { ok: r.ok, body: j }; });
       }).then(function (res) {
         if (!res.ok) { show(msg, 'err', res.body.error || 'Save failed'); showUnknown([]); return; }
-        $('wan-input').value = res.body.wanInterfaces;
+        input.value = res.body[o.field];
         show(msg, 'ok', 'Settings saved.');
-        showUnknown(res.body.unknown);
+        showUnknown(res.body[o.unknown]);
       }).catch(function (e) {
         if (e.message !== 'unauthorized') { show(msg, 'err', 'Save failed: ' + e.message); }
       }).then(function () { btn.disabled = false; });
     });
+  }
+
+  function initSettings() {
+    initSettingsForm({ form: 'settings-form', input: 'wan-input', msg: 'settings-msg', warn: 'settings-warn',
+      btn: 'save-btn', field: 'wanInterfaces', unknown: 'unknown' });
+    initSettingsForm({ form: 'wireless-form', input: 'wireless-input', msg: 'wireless-msg', warn: 'wireless-warn',
+      btn: 'wireless-save-btn', field: 'wirelessInterfaces', unknown: 'unknownWireless' });
   }
 
   function initClock() {
@@ -333,5 +384,6 @@
     poll('/api/dashboard', renderPill);
   }
   if (page === 'network') { poll('/api/interfaces', renderInterfaces); }
+  if (page === 'clients') { poll('/api/clients', renderClients); }
   if (page === 'settings') { initSettings(); }
 })();
