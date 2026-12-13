@@ -38,6 +38,11 @@ type Collector struct {
 	prevClientsTick time.Time        // zero until the first successful clients fetch
 	clientsReboot   bool             // router rebooted since prevClientsTick
 
+	// RouterOS Graphing rules, in memory only; see graphedNames
+	rules      []routeros.GraphingRule
+	rulesKnown bool // rules fetched successfully at least once
+	rulesAge   int  // ticks since rules were last fetched
+
 	persistMu sync.Mutex // serialises persist calls (collector vs HTTP handler)
 }
 
@@ -89,6 +94,14 @@ func (c *Collector) Tick(ctx context.Context) error {
 			if cErr != nil {
 				c.log.Warn("clients fetch failed", "err", cErr)
 			}
+			c.rulesAge++
+			if !c.rulesKnown || c.rulesAge >= identityEvery {
+				if rules, gErr := c.client.GraphingInterfaces(ctx); gErr != nil {
+					c.log.Warn("graphing rules fetch failed", "err", gErr)
+				} else {
+					c.rules, c.rulesKnown, c.rulesAge = rules, true, 0
+				}
+			}
 			c.apply(res, h, ifaces, identity, haveIdentity, cd, cErr)
 			return nil
 		}
@@ -116,6 +129,25 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	defer st.mu.Unlock()
 
 	st.p.ResourceHistory.Add(now, res)
+
+	// Network graphs follow RouterOS Graphing rules. A persisted selection is
+	// kept until the rules were read once, so a startup API error does not
+	// wipe it; in fallback mode stored names stay until they expire.
+	th := st.p.TrafficHistory
+	th.expire(now)
+	if c.rulesKnown || len(th.Graphed) == 0 {
+		names, fallback := graphedNames(c.rules, ifaces)
+		if fallback {
+			for n := range th.Ifaces {
+				names = append(names, n)
+			}
+		}
+		th.SetGraphed(names)
+	}
+	graphed := make(map[string]bool, len(th.Graphed))
+	for _, n := range th.Graphed {
+		graphed[n] = true
+	}
 
 	// Router reboot: counters restarted from zero, so deltas are the raw
 	// values. In-process we compare uptimes; after a restart of this process
@@ -148,6 +180,9 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 			drx, dtx := delta(in.RxBytes, last.Rx), delta(in.TxBytes, last.Tx)
 			if rebooted {
 				drx, dtx = in.RxBytes, in.TxBytes
+			}
+			if graphed[in.Name] {
+				th.Add(now, in.Name, drx, dtx, elapsed) // skips elapsed 0 (first tick) and long gaps
 			}
 			if elapsed > 0 {
 				v.RxBps = float64(drx) * bitsPerB / elapsed

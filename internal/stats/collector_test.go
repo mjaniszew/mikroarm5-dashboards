@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -938,5 +939,111 @@ func TestHistoryAcrossBuckets(t *testing.T) {
 	h := e.st.History(e.now)
 	if len(h.Daily.Points) != 3 || len(h.Weekly.Points) != 1 || len(h.Monthly.Points) != 1 {
 		t.Fatalf("lens %d %d %d", len(h.Daily.Points), len(h.Weekly.Points), len(h.Monthly.Points))
+	}
+}
+
+func ifc(name, typ string, rx, tx uint64) routeros.Interface {
+	return routeros.Interface{Name: name, Type: typ, Running: true, RxBytes: rx, TxBytes: tx}
+}
+
+func traffic(e *env) *TrafficHistory { return e.st.Export().TrafficHistory }
+
+func TestCollectorRecordsGraphedTraffic(t *testing.T) {
+	e := newEnv(t, ifc("wan", "ether", 1000, 1000), ifc("lan", "bridge", 0, 0), ifc("lo", "loopback", 0, 0))
+	e.c.rules = []routeros.GraphingRule{{Interface: "wan"}}
+	e.tick(t, 0)
+	if th := traffic(e); len(th.Ifaces) != 0 || !reflect.DeepEqual(th.Graphed, []string{"wan"}) {
+		t.Fatalf("first tick must be baseline only: %+v", th)
+	}
+	e.c.setRx("wan", 6000, 3500)
+	e.c.setRx("lan", 100, 100)
+	e.tick(t, 5*time.Second)
+	th := traffic(e)
+	if len(th.Ifaces) != 1 {
+		t.Fatalf("%v", th.Ifaces)
+	}
+	if p := th.Ifaces["wan"].Daily.Points; len(p) != 1 || p[0].Rx != 5000 || p[0].Tx != 2500 || p[0].Ms != 5000 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestCollectorTrafficFallback(t *testing.T) {
+	e := newEnv(t, ifc("wan", "ether", 0, 0), ifc("lan", "bridge", 0, 0), ifc("lo", "loopback", 0, 0))
+	e.tick(t, 0) // no rules -> every interface except loopback
+	if g := traffic(e).Graphed; !reflect.DeepEqual(g, []string{"lan", "wan"}) {
+		t.Fatalf("%v", g)
+	}
+	e.c.setRx("lan", 10, 10)
+	e.tick(t, 5*time.Second) // lan gets data
+	e.c.rules = []routeros.GraphingRule{{Interface: "wan"}}
+	for i := 0; i < identityEvery; i++ {
+		e.tick(t, 5*time.Second)
+	}
+	th := traffic(e)
+	if !reflect.DeepEqual(th.Graphed, []string{"wan"}) || th.Ifaces["lan"] != nil {
+		t.Fatalf("explicit rule after refresh: %+v", th)
+	}
+}
+
+func TestCollectorFallbackKeepsMissingIface(t *testing.T) {
+	e := newEnv(t, ifc("wan", "ether", 0, 0), ifc("lte1", "lte", 0, 0))
+	e.tick(t, 0)
+	e.c.setRx("lte1", 10, 10)
+	e.tick(t, 5*time.Second)
+	e.c.mu.Lock()
+	e.c.ifaces = e.c.ifaces[:1] // lte1 drops out
+	e.c.mu.Unlock()
+	e.tick(t, 5*time.Second)
+	th := traffic(e)
+	if th.Ifaces["lte1"] == nil || !slices.Contains(th.Graphed, "lte1") {
+		t.Fatalf("lte1 history lost: %+v", th)
+	}
+}
+
+func TestCollectorRulesRefresh(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.rulesErr = errors.New("boom")
+	e.tick(t, 0)
+	e.tick(t, time.Second)
+	if e.c.rulesCalls != 2 {
+		t.Fatalf("must retry every tick until first success: %d", e.c.rulesCalls)
+	}
+	e.c.rulesErr = nil
+	e.tick(t, time.Second) // success
+	for i := 0; i < identityEvery-1; i++ {
+		e.tick(t, time.Second)
+	}
+	if e.c.rulesCalls != 3 {
+		t.Fatalf("calls=%d before refresh", e.c.rulesCalls)
+	}
+	e.tick(t, time.Second)
+	if e.c.rulesCalls != 4 {
+		t.Fatalf("calls=%d after %d ticks", e.c.rulesCalls, identityEvery)
+	}
+}
+
+func TestCollectorKeepsPersistedSelectionUntilRulesKnown(t *testing.T) {
+	e := newEnv(t, ifc("wan", "ether", 0, 0), ifc("lan", "bridge", 0, 0))
+	th := NewTrafficHistory()
+	th.SetGraphed([]string{"wan"})
+	th.Add(e.now, "wan", 1, 1, 5)
+	e.st.Import(Persisted{TrafficHistory: th})
+	e.c.rulesErr = errors.New("boom")
+	e.tick(t, time.Second)
+	if g := traffic(e); !reflect.DeepEqual(g.Graphed, []string{"wan"}) || g.Ifaces["wan"] == nil {
+		t.Fatalf("persisted selection lost: %+v", g)
+	}
+}
+
+func TestCollectorSkipsLongGap(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.tick(t, 0)
+	e.c.setRx("ether1", 100, 100)
+	e.tick(t, 5*time.Second)
+	e.c.setRx("ether1", 200, 200)
+	e.tick(t, 11*time.Minute)
+	pts := traffic(e).Ifaces["ether1"].Daily.Points
+	if len(pts) != 1 || pts[0].Rx != 100 {
+		t.Fatalf("%+v", pts)
 	}
 }
