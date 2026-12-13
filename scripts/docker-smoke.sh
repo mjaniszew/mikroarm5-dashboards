@@ -118,9 +118,30 @@ sys.exit(0 if n.get("wired")==len(c["wired"]) and n.get("wireless")==len(c["wire
 PY2
 pass "dashboard clients counts match /api/clients"
 
+echo "== system history"
+curl -sf -b "$JAR" "$BASE/api/system/history" > "$TMP/hist.json" || fail "system history request"
+python3 -m json.tool < "$TMP/hist.json" > "$PROOF/system-history.json"
+python3 - "$TMP/hist.json" <<'PY3' || { cat "$PROOF/system-history.json"; fail "system history checks"; }
+import json,sys
+d=json.load(open(sys.argv[1]))
+ok=d["daily"]["step"]==300 and d["weekly"]["step"]==1800 and d["monthly"]["step"]==7200
+ok=ok and d.get("memTotal",0)>0 and d.get("diskTotal",0)>0 and len(d["daily"]["points"])>=1
+sys.exit(0 if ok else 1)
+PY3
+pass "/api/system/history steps 300/1800/7200, memTotal>0, diskTotal>0, daily points>=1"
+code=$(curl -s -o "$TMP/system.html" -w '%{http_code}' -b "$JAR" "$BASE/system")
+[ "$code" = 200 ] || fail "/system returned $code"
+grep -q hist-mem-weekly "$TMP/system.html" || fail "/system has no hist-mem-weekly"
+pass "/system 200 with hist-mem-weekly"
+
 for i in $(seq 1 30); do [ -f "$TMP/state.json" ] && break; sleep 1; done
 [ -f "$TMP/state.json" ] || fail "state.json not created"
 pass "state.json persisted"
+for i in $(seq 1 60); do grep -q resourceHistory "$TMP/state.json" 2>/dev/null && break; sleep 1; done
+grep -q resourceHistory "$TMP/state.json" || fail "state.json has no resourceHistory"
+pass "state.json contains resourceHistory"
+first_t() { python3 -c 'import json,sys; print(json.load(sys.stdin)["daily"]["points"][0]["t"])'; }
+hist_t0=$(curl -sf -b "$JAR" "$BASE/api/system/history" | first_t) || fail "history before restart"
 
 echo "== restart"
 docker restart "$APP" >/dev/null
@@ -132,6 +153,10 @@ grep -q wan_eth1 "$PROOF/settings-after-restart.json" || fail "settings lost aft
 pass "settings survive restart"
 grep -q ether3_ap "$PROOF/settings-after-restart.json" || fail "wirelessInterfaces lost after restart"
 pass "wirelessInterfaces survive restart"
+hist_t1=$(curl -sf -b "$JAR" "$BASE/api/system/history" | first_t) || fail "history after restart"
+echo "daily.points[0].t before=$hist_t0 after=$hist_t1"
+[ "$hist_t0" = "$hist_t1" ] || fail "resource history lost after restart"
+pass "resource history survives restart"
 for i in $(seq 1 30); do grep -q clientDaily "$TMP/state.json" 2>/dev/null && break; sleep 1; done
 grep -q clientDaily "$TMP/state.json" || fail "state.json has no clientDaily"
 pass "state.json contains clientDaily"
