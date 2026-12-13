@@ -219,3 +219,16 @@ func TestHistoryAddClampsCPU(t *testing.T) {
 		}
 	}
 }
+
+func TestSeriesViewSkipsFuturePoints(t *testing.T) {
+	s := newSeries(300, 86400)
+	now := at("2026-12-13T10:01:00Z")
+	s.Points = []Point{
+		{T: at("2026-12-13T10:00:00Z").Unix(), N: 1, CPU: 1},
+		{T: at("2026-12-13T10:05:00Z").Unix(), N: 1, CPU: 2}, // after now: skipped
+	}
+	v := s.view(now)
+	if len(v) != 1 || v[0].T != at("2026-12-13T10:00:00Z").Unix() {
+		t.Fatalf("%#v", v)
+	}
+}

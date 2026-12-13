@@ -121,9 +121,10 @@ type PointView struct {
 // view returns averaged points inside (now-Window, now]; never nil.
 func (s Series) view(now time.Time) []PointView {
 	out := make([]PointView, 0, len(s.Points))
-	from := now.Unix() - s.Window
+	to := now.Unix()
+	from := to - s.Window
 	for _, p := range s.Points {
-		if p.T <= from || p.N == 0 {
+		if p.T <= from || p.T > to || p.N == 0 {
 			continue
 		}
 		n := uint64(p.N)
@@ -152,7 +153,9 @@ func (h *History) clone() *History {
 }
 
 // sanitize fixes loaded data: a series with other ranges than this version
-// uses is reset, and empty, misaligned or out of order buckets are dropped.
+// uses is reset, and empty, misaligned or out of order buckets are dropped,
+// as are buckets at or before newest - Window. At most Window/Step buckets
+// (the newest) are kept.
 func (h *History) sanitize() {
 	fix := func(s *Series, step, window int64) {
 		if s.Step != step || s.Window != window {
@@ -165,6 +168,15 @@ func (h *History) sanitize() {
 				continue
 			}
 			kept = append(kept, p)
+		}
+		if n := len(kept); n > 0 {
+			from := kept[n-1].T - window
+			cut := 0
+			for cut < n && kept[cut].T <= from {
+				cut++
+			}
+			cut = max(cut, n-int(window/step))
+			kept = kept[cut:]
 		}
 		s.Points = kept
 	}

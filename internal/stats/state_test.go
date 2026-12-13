@@ -383,3 +383,45 @@ func TestStateHistoryView(t *testing.T) {
 		t.Fatalf("window filter %+v", v)
 	}
 }
+
+func TestStateHistoryReportsStaleAndUpdatedAt(t *testing.T) {
+	st := NewState()
+	if v := st.History(at("2026-12-13T10:06:00Z")); v.Stale || !v.UpdatedAt.IsZero() {
+		t.Fatalf("empty state: %+v", v)
+	}
+	up := at("2026-12-13T10:05:00Z")
+	st.snap.Stale, st.snap.UpdatedAt = true, up
+	v := st.History(at("2026-12-13T10:06:00Z"))
+	if !v.Stale || !v.UpdatedAt.Equal(up) {
+		t.Fatalf("stale=%v updatedAt=%v", v.Stale, v.UpdatedAt)
+	}
+}
+
+func TestImportDropsStaleAndCapsOversizedSeries(t *testing.T) {
+	h := NewHistory()
+	// Daily: an old point far before the newest one's window is dropped.
+	h.Daily.Points = []Point{
+		{T: 300, N: 1, CPU: 1},       // older than newest - window: dropped
+		{T: 86400, N: 1, CPU: 2},     // == newest - window: dropped
+		{T: 86700, N: 1, CPU: 3},     // kept
+		{T: 2 * 86400, N: 1, CPU: 4}, // newest
+	}
+	// Weekly: more than Window/Step contiguous points; keep the newest 336.
+	for i := int64(1); i <= 400; i++ {
+		h.Weekly.Points = append(h.Weekly.Points, Point{T: i * 1800, N: 1})
+	}
+	st := NewState()
+	st.Import(Persisted{ResourceHistory: h})
+	got := st.Export().ResourceHistory
+	want := []Point{{T: 86700, N: 1, CPU: 3}, {T: 2 * 86400, N: 1, CPU: 4}}
+	if !reflect.DeepEqual(got.Daily.Points, want) {
+		t.Fatalf("daily %+v", got.Daily.Points)
+	}
+	limit := int(weeklyWindow / weeklyStep)
+	if n := len(got.Weekly.Points); n != limit {
+		t.Fatalf("weekly len %d, want %d", n, limit)
+	}
+	if first, last := got.Weekly.Points[0].T, got.Weekly.Points[limit-1].T; last != 400*1800 || first != (400-int64(limit)+1)*1800 {
+		t.Fatalf("weekly kept %d..%d", first, last)
+	}
+}

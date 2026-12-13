@@ -177,11 +177,10 @@ type historyJSON struct {
 
 func (s *server) apiSystemHistory(w http.ResponseWriter, r *http.Request) {
 	h := s.st.History(s.now())
-	sn := s.st.Snapshot()
 	out := historyJSON{Daily: h.Daily, Weekly: h.Weekly, Monthly: h.Monthly,
-		MemTotal: h.MemTotal, DiskTotal: h.DiskTotal, Stale: sn.Stale}
-	if !sn.UpdatedAt.IsZero() {
-		out.UpdatedAt = sn.UpdatedAt.Format(time.RFC3339)
+		MemTotal: h.MemTotal, DiskTotal: h.DiskTotal, Stale: h.Stale}
+	if !h.UpdatedAt.IsZero() {
+		out.UpdatedAt = h.UpdatedAt.Format(time.RFC3339)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, out)

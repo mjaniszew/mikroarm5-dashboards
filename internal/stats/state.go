@@ -325,6 +325,9 @@ type HistoryView struct {
 	Daily     SeriesView `json:"daily"`
 	Weekly    SeriesView `json:"weekly"`
 	Monthly   SeriesView `json:"monthly"`
+	// Stale and UpdatedAt mirror the snapshot; the web layer formats them.
+	Stale     bool      `json:"-"`
+	UpdatedAt time.Time `json:"-"`
 }
 
 // History returns the averaged resource history inside each window ending at now.
@@ -341,5 +344,7 @@ func (s *State) History(now time.Time) HistoryView {
 		Daily:     sv(h.Daily),
 		Weekly:    sv(h.Weekly),
 		Monthly:   sv(h.Monthly),
+		Stale:     s.snap.Stale,
+		UpdatedAt: s.snap.UpdatedAt,
 	}
 }
