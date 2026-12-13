@@ -298,7 +298,7 @@
         lines.push({ pts: sr.points, key: 'in', color: c, fill: true, w: 2 }, { pts: sr.points, key: 'out', color: c, dash: true, w: 1.5 });
       });
       drawHistory('net-' + per, se, lines, niceMax(max * 1.1), fmtBps,
-        { smooth: true, L: 78, empty: any ? 'No interface selected' : 'Collecting data…' });
+        { smooth: true, L: 78, empty: !lines.length && any ? 'No interface selected' : 'Collecting data…' });
     });
   }
 
