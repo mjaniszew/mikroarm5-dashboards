@@ -3,10 +3,11 @@
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 Plan (connected clients): docs/superpowers/plans/2026-12-12-add-connected-clients.md
 Plan (system resources): docs/superpowers/plans/2026-12-13-add-system-resources-usage.md
+Plan (network graphs): docs/superpowers/plans/2026-12-13-add-network-usage-graphs.md
 
 ## Current
-- Task: System resources history (System page with daily/weekly/monthly CPU, memory and disk graphs)
-- Next step: final review
+- Task: Network usage graphs (Network page with 24 h and 30 d per-interface traffic graphs)
+- Next step: real router verification and screenshots
 - Blockers: none
 
 ## Log
@@ -46,3 +47,15 @@ Plan (system resources): docs/superpowers/plans/2026-12-13-add-system-resources-
 | 2026-12-13 | System 8 – Docker smoke | 5f1e659 | smoke checks `/api/system/history`, `/system`, `resourceHistory` in state.json and history surviving restart |
 | 2026-12-13 | System 8a – Interval wiring | ef66c45 | compose fallback `PERSIST_INTERVAL` 10m; tests that `POLL_INTERVAL`/`PERSIST_INTERVAL` from env take effect |
 | 2026-12-13 | System 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, README, PROGRESS |
+| 2026-12-13 | Network 1 – Graphing rules | 8471d61 | `Client.GraphingInterfaces` reads `/tool/graphing/interface`, real fixture, fake router |
+| 2026-12-13 | Network 2 – Bucket helpers | b43f2fb | generic `place`/`prune`/`clean` shared by resource and traffic histories |
+| 2026-12-13 | Network 3 – Traffic history | 5f79a6e | `TrafficHistory`: 5 min / 2 h byte buckets per interface |
+| 2026-12-13 | Network 4 – Persistence | 796e7e6 | `trafficHistory` in state.json (optional, version stays 1), sanitize on import |
+| 2026-12-13 | Network 5 – Collector | 1292e7b | records graphed interfaces each poll from existing counter deltas |
+| 2026-12-13 | Network 6 – API | 35db4f9 | `GET /api/network/history` |
+| 2026-12-13 | Network 7 – UI | 2913620 | two graphs with per-interface toggles on the Network page |
+| 2026-12-13 | Network Review fixes | 35a794e, a02b8b1 | live interfaces first for the 16 slots, rules refetch every 12 ticks with one warning per failure streak, loaded selection kept until rules are read, gaps over 600 s not recorded, sanitised imports, system graph joins kept, toggle groups labelled; app.js 22.8 KB (budget 26 KB), app.css 14.6 KB of 15 KB |
+| 2026-12-13 | Network 8 – Seed tool | 0e93143 | seedhistory also writes traffic history for screenshots |
+| 2026-12-13 | Network 9 – Docker smoke | eff5916 | smoke checks `/api/network/history` and traffic history surviving restart; passed, image 10.6 MB |
+| 2026-12-13 | Network 10 – Real router / screenshots | (pending) | filled by the controller |
+| 2026-12-13 | Network 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, PROGRESS |

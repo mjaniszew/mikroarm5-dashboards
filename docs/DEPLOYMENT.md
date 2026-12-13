@@ -58,6 +58,8 @@ The `read` policy is also enough for the Clients page: it covers every table the
 
 The System page graphs need nothing extra either: the app samples `/system/resource` (already covered by `read`) on every poll and keeps its own history, because RouterOS does not expose Graphing data through the API. RouterOS Graphing (`/tool/graphing`) does not need to be enabled.
 
+The Network page graphs follow the Graphing rules of the router: the app reads `/tool/graphing/interface` (covered by `read`) and graphs the interfaces of the enabled rules. With no enabled rule, or an enabled rule for `all`, every interface except loopback is graphed (max 16). To limit the graphs, add rules for the interfaces you want, for example `/tool/graphing/interface/add interface=wan_eth1`. The rules are re-read about once a minute. Only the rules are read; Graphing itself does not need to run.
+
 ## 3. Web service for REST, restricted to the container subnet
 
 REST is served by the `www` (HTTP) or `www-ssl` (HTTPS) service. In RouterOS 7.25 the property is `available-from` (the old `address=` is a deprecated alias).
@@ -112,7 +114,7 @@ Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat`
 /container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
 ```
 
-Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `10m`, also the `compose.yaml` fallback) controls how often `state.json` is written, which covers the 30-day totals, settings and the System page history (max 30 days, about 65 KB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `10m`, also the `compose.yaml` fallback) controls how often `state.json` is written, which covers the 30-day totals, settings, the System page history (max 30 days, about 65 KB) and the Network page traffic history (max 30 days, tens of kB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
 
 ## 6. Upload and create the container
 
@@ -152,7 +154,7 @@ Logs are JSON; a healthy start shows `"msg":"starting"` and no errors. Then open
 
 ## 8. Upgrade
 
-State (settings, 30-day totals and the System page history) lives in the mount, so it survives:
+State (settings, 30-day totals, the System page and Network page histories) lives in the mount, so it survives:
 
 ```
 /container/stop dashboards
@@ -174,6 +176,7 @@ Upload the new tar, then repeat the `/container/add ...` and `/container/start` 
 | 30-day totals roll over at the wrong hour | `TZ` not set (defaults to UTC). |
 | Clients page empty or a device missing | `error` in `/api/clients` says why if a table cannot be read (check the user group as for the stale pill). A device is listed only if it has an IPv4 address and the router sees it: a bridge host entry, a Wi-Fi registration, or a live ARP entry plus a DHCP lease. Devices with a static IP and no traffic, or only on IPv6, can be missing. Clients behind a standalone AP show up as wired until the AP's port is added under Settings, "Wireless Access Point interfaces". |
 | Client traffic looks too low | Traffic between two clients in the same bridge/VLAN is switched in hardware and never seen by connection tracking, so it is not counted; only traffic routed by the router (internet, inter-VLAN) is. |
+| Network graphs show an unexpected set of interfaces or none | The set follows `/tool/graphing/interface` (enabled rules; `all` or no enabled rule means every non-loopback interface, max 16). Changes apply within about a minute. If the rules cannot be read, the app logs a warning once and keeps the last selection. Graphs fill only from app start; polls more than 10 minutes apart leave a gap. |
 | WAN section missing | Set the WAN interface names in Settings; the section is hidden when the list is empty. Unknown names are flagged in Settings. |
 | Settings/history lost after upgrade | The mount was not reused or `DATA_DIR` was changed; the state file is `/data/state.json`. |
 

@@ -12,6 +12,9 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - Connected clients tile: number of currently connected wired and wireless clients, linking to the Clients page
 3. Network Dashboard page:
   - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
+  - two graphs above the table, "Traffic · last 24 hours" and "Traffic · last 30 days", with IN and OUT lines per interface and a toggle button per interface in each graph header
+  - graphed interfaces are the ones selected by RouterOS Graphing rules (`/tool/graphing/interface`); with no enabled rule, or an enabled `all` rule, every interface except loopback is graphed (max 16)
+  - the data is sampled by the app on every poll, kept for max 30 days and saved to the data volume every 10 minutes by default
 4. Clients page:
   - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
