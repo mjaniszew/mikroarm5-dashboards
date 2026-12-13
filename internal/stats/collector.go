@@ -3,6 +3,8 @@ package stats
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -39,9 +41,12 @@ type Collector struct {
 	clientsReboot   bool             // router rebooted since prevClientsTick
 
 	// RouterOS Graphing rules, in memory only; see graphedNames
-	rules      []routeros.GraphingRule
-	rulesKnown bool // rules fetched successfully at least once
-	rulesAge   int  // ticks since rules were last fetched
+	rules        []routeros.GraphingRule
+	rulesKnown   bool // rules fetched successfully at least once
+	rulesAge     int  // ticks since rules were last fetched or tried
+	rulesFailing bool // last rules fetch failed
+	selInit      bool // keepLoaded decided (first apply)
+	keepLoaded   bool // selection loaded from disk; kept until rules are known
 
 	persistMu sync.Mutex // serialises persist calls (collector vs HTTP handler)
 }
@@ -94,12 +99,21 @@ func (c *Collector) Tick(ctx context.Context) error {
 			if cErr != nil {
 				c.log.Warn("clients fetch failed", "err", cErr)
 			}
+			// Rules are read on the first tick, then every identityEvery
+			// ticks, also after a failure (backoff); a failure streak logs once.
 			c.rulesAge++
-			if !c.rulesKnown || c.rulesAge >= identityEvery {
+			if c.prevTick.IsZero() || c.rulesAge >= identityEvery {
+				c.rulesAge = 0
 				if rules, gErr := c.client.GraphingInterfaces(ctx); gErr != nil {
-					c.log.Warn("graphing rules fetch failed", "err", gErr)
+					if !c.rulesFailing {
+						c.log.Warn("graphing rules fetch failed", "err", gErr)
+					}
+					c.rulesFailing = true
 				} else {
-					c.rules, c.rulesKnown, c.rulesAge = rules, true, 0
+					if c.rulesFailing {
+						c.log.Info("graphing rules readable again")
+					}
+					c.rules, c.rulesKnown, c.rulesFailing = rules, true, false
 				}
 			}
 			c.apply(res, h, ifaces, identity, haveIdentity, cd, cErr)
@@ -130,16 +144,26 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 
 	st.p.ResourceHistory.Add(now, res)
 
-	// Network graphs follow RouterOS Graphing rules. A persisted selection is
-	// kept until the rules were read once, so a startup API error does not
-	// wipe it; in fallback mode stored names stay until they expire.
+	// Network graphs follow RouterOS Graphing rules. A selection loaded from
+	// disk is kept until the rules were read once, so a startup API error does
+	// not wipe it; in fallback mode stored names stay until they expire, but
+	// polled interfaces win the trafficMaxIfaces cap.
 	th := st.p.TrafficHistory
+	if !c.selInit {
+		c.selInit, c.keepLoaded = true, len(th.Graphed) > 0
+	}
 	th.expire(now)
-	if c.rulesKnown || len(th.Graphed) == 0 {
+	if c.rulesKnown || !c.keepLoaded {
 		names, fallback := graphedNames(c.rules, ifaces)
 		if fallback {
-			for n := range th.Ifaces {
-				names = append(names, n)
+			names = slices.Compact(slices.Sorted(slices.Values(names)))
+			for _, n := range slices.Sorted(maps.Keys(th.Ifaces)) {
+				if len(names) >= trafficMaxIfaces {
+					break
+				}
+				if !slices.Contains(names, n) {
+					names = append(names, n)
+				}
 			}
 		}
 		th.SetGraphed(names)

@@ -324,8 +324,8 @@ func TestGraphingInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []GraphingRule{{"all", true}, {"lan_bridge", false}, {"vlan10", false},
-		{"wan_eth1", false}, {"lte1", false}, {"vlan20", false}}
+	want := []GraphingRule{{Interface: "all", Disabled: true}, {Interface: "lan_bridge"}, {Interface: "vlan10"},
+		{Interface: "wan_eth1"}, {Interface: "lte1"}, {Interface: "vlan20"}}
 	if !reflect.DeepEqual(rules, want) {
 		t.Fatalf("rules = %+v", rules)
 	}

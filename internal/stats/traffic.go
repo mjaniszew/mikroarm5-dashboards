@@ -127,7 +127,8 @@ func (h *TrafficHistory) expire(now time.Time) {
 
 // graphedNames selects interfaces like RouterOS Graphing: names of enabled
 // rules; with an enabled "all" rule or no enabled rule (fallback) every
-// polled interface except loopback.
+// polled interface except loopback. Names are unsorted and may repeat;
+// SetGraphed normalises them.
 func graphedNames(rules []routeros.GraphingRule, ifaces []routeros.Interface) (names []string, fallback bool) {
 	for _, r := range rules {
 		if r.Disabled || r.Interface == "" {
@@ -172,10 +173,11 @@ type TrafficSeriesView struct {
 
 // TrafficView is the network history for the API.
 type TrafficView struct {
-	Daily     TrafficSeriesView
-	Monthly   TrafficSeriesView
-	Stale     bool
-	UpdatedAt time.Time
+	Daily   TrafficSeriesView `json:"daily"`
+	Monthly TrafficSeriesView `json:"monthly"`
+	// Stale and UpdatedAt mirror the snapshot; the web layer formats them.
+	Stale     bool      `json:"-"`
+	UpdatedAt time.Time `json:"-"`
 }
 
 func rate(bytes uint64, ms uint32) float64 {
@@ -238,7 +240,7 @@ func (h *TrafficHistory) clone() *TrafficHistory {
 }
 
 // sanitize fixes loaded data like History.sanitize, drops nil entries and
-// normalises the selection (which drops data of names outside it).
+// points with impossible Ms, and normalises the selection (which drops data of names outside it).
 func (h *TrafficHistory) sanitize() {
 	if h.Ifaces == nil {
 		h.Ifaces = map[string]*IfaceTraffic{}
@@ -248,7 +250,8 @@ func (h *TrafficHistory) sanitize() {
 			*s = TrafficSeries{Step: step, Window: window}
 			return
 		}
-		s.Points = clean(s.Points, step, window, func(p TrafficPoint) bool { return p.Ms == 0 })
+		maxMs := uint32((step + trafficMaxGap) * 1000) // a bucket cannot hold more polling time
+		s.Points = clean(s.Points, step, window, func(p TrafficPoint) bool { return p.Ms == 0 || p.Ms > maxMs })
 	}
 	for n, it := range h.Ifaces {
 		if it == nil {

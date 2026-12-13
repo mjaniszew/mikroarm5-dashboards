@@ -492,6 +492,27 @@ func TestImportSanitizesTraffic(t *testing.T) {
 	}
 }
 
+func TestImportDropsTrafficPointsWithTooLongMs(t *testing.T) {
+	h := &TrafficHistory{
+		Graphed: []string{"a"},
+		Ifaces: map[string]*IfaceTraffic{"a": {
+			Daily: TrafficSeries{Step: 300, Window: 86400, Points: []TrafficPoint{
+				{T: 300, Ms: (300 + 600) * 1000, Rx: 1}, {T: 600, Ms: (300+600)*1000 + 1, Rx: 1}}},
+			Monthly: TrafficSeries{Step: 7200, Window: 2592000, Points: []TrafficPoint{
+				{T: 7200, Ms: 4294967295, Rx: 1}, {T: 14400, Ms: 5000, Rx: 1}}},
+		}},
+	}
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: h})
+	a := st.Export().TrafficHistory.Ifaces["a"]
+	if len(a.Daily.Points) != 1 || a.Daily.Points[0].T != 300 {
+		t.Fatalf("daily %+v", a.Daily.Points)
+	}
+	if len(a.Monthly.Points) != 1 || a.Monthly.Points[0].T != 14400 {
+		t.Fatalf("monthly %+v", a.Monthly.Points)
+	}
+}
+
 func TestStateTrafficView(t *testing.T) {
 	st := NewState()
 	st.Import(Persisted{TrafficHistory: sampleTraffic()})

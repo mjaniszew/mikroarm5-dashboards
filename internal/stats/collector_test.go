@@ -3,6 +3,7 @@ package stats
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -1003,22 +1004,60 @@ func TestCollectorFallbackKeepsMissingIface(t *testing.T) {
 func TestCollectorRulesRefresh(t *testing.T) {
 	e := newEnv(t, eth(0, 0))
 	e.c.rulesErr = errors.New("boom")
-	e.tick(t, 0)
-	e.tick(t, time.Second)
-	if e.c.rulesCalls != 2 {
-		t.Fatalf("must retry every tick until first success: %d", e.c.rulesCalls)
+	e.tick(t, 0) // tick 1: attempt, fails
+	if e.c.rulesCalls != 1 {
+		t.Fatalf("first tick must fetch rules: %d", e.c.rulesCalls)
+	}
+	for i := 0; i < identityEvery-1; i++ { // ticks 2..12: backoff
+		e.tick(t, time.Second)
+	}
+	if e.c.rulesCalls != 1 {
+		t.Fatalf("must back off after failure: %d", e.c.rulesCalls)
 	}
 	e.c.rulesErr = nil
-	e.tick(t, time.Second) // success
+	e.tick(t, time.Second) // tick 13: retry, success
+	if e.c.rulesCalls != 2 {
+		t.Fatalf("must retry after %d ticks: %d", identityEvery, e.c.rulesCalls)
+	}
 	for i := 0; i < identityEvery-1; i++ {
 		e.tick(t, time.Second)
 	}
-	if e.c.rulesCalls != 3 {
+	if e.c.rulesCalls != 2 {
 		t.Fatalf("calls=%d before refresh", e.c.rulesCalls)
 	}
 	e.tick(t, time.Second)
-	if e.c.rulesCalls != 4 {
+	if e.c.rulesCalls != 3 {
 		t.Fatalf("calls=%d after %d ticks", e.c.rulesCalls, identityEvery)
+	}
+}
+
+func TestCollectorFallbackPrefersLiveIfaces(t *testing.T) {
+	var ifaces []routeros.Interface
+	for i := 0; i < 18; i++ {
+		ifaces = append(ifaces, ifc(fmt.Sprintf("zzz%02d", i), "ether", 0, 0)) // sort after zz_gone
+	}
+	e := newEnv(t, ifaces...)
+	th := NewTrafficHistory()
+	th.SetGraphed([]string{"zz_gone"})
+	th.Add(e.now, "zz_gone", 1, 1, 5)
+	e.st.Import(Persisted{TrafficHistory: th})
+	e.tick(t, time.Second) // rules readable, none enabled -> fallback
+	g := traffic(e).Graphed
+	if len(g) != trafficMaxIfaces || slices.Contains(g, "zz_gone") {
+		t.Fatalf("live names must win the cap: %v", g)
+	}
+}
+
+func TestCollectorFallbackPicksUpNewIfaceWhenRulesUnreadable(t *testing.T) {
+	e := newEnv(t, ifc("wan", "ether", 0, 0))
+	e.c.rulesErr = errors.New("boom")
+	e.tick(t, 0)
+	e.c.mu.Lock()
+	e.c.ifaces = append(e.c.ifaces, ifc("lan", "bridge", 0, 0))
+	e.c.mu.Unlock()
+	e.tick(t, time.Second)
+	if g := traffic(e).Graphed; !slices.Contains(g, "lan") {
+		t.Fatalf("new interface not selected: %v", g)
 	}
 }
 
