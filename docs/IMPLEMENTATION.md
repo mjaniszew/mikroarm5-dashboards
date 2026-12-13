@@ -256,7 +256,7 @@ The Network page graphs per-interface IN/OUT like RouterOS Graphing (`/tool/grap
 - **Series:** two series per interface, 5 min buckets over 24 h (max 288 points) and 2 h buckets over 30 d (max 360), with UTC-aligned bucket starts and the same pruning and clock-correction helpers as the resource history (`bucket.go`).
 - **Bucket model:** a point stores bytes in and out and the covered milliseconds (`r`, `x`, `ms`). Rates are computed only when viewed (`bytes * 8 / seconds`), so partly covered buckets average exactly. Views skip points outside the window and points with no covered time.
 - **Import sanitizing:** on load, a series whose `step`/`window` differs is reset, and misaligned, empty (`ms = 0`), oversized (`ms` above the step) or non-increasing points are dropped, as are points beyond the window.
-- **Footprint:** at most 16 interfaces x 648 points; normally a few tens of kB in `state.json` for the handful of graphed interfaces.
+- **Footprint:** at most 16 interfaces x 648 points. Measured with `seedhistory` (5 interfaces, full 30 days): about 180 KB of `trafficHistory` in `state.json`, so the 16-interface worst case is about 580 KB.
 - **UI:** two cards above the interfaces table in the style of the home graph: IN solid with a fill, OUT dashed, one colour per interface by index. Each card header has one toggle button per interface (a `role="group"`), toggling its lines. Empty data shows "Collecting data…".
 
 ## Configuration

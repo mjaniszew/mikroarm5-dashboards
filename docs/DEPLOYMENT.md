@@ -36,7 +36,7 @@ Addressing used below (change if it clashes with your LAN):
    ```
    /system/device-mode/print
    ```
-4. Storage: the hEX S has 128 MB flash and a USB port. MikroTik recommends keeping container data on an attached disk rather than built-in flash. This app needs very little (image extraction about 10 MB, state file a few kB), so internal flash works, but a USB stick (`disk1`) is preferable if you have one because state is rewritten every 10 minutes. Paths below use `disk1/...`; for internal flash use plain directory names such as `containers/mikroarm5-dashboards`. Check free space:
+4. Storage: the hEX S has 128 MB flash and a USB port. MikroTik recommends keeping container data on an attached disk rather than built-in flash. This app needs very little (image extraction about 10 MB, state file a few hundred KB at most), so internal flash works, but a USB stick (`disk1`) is preferable if you have one because state is rewritten every 10 minutes. Paths below use `disk1/...`; for internal flash use plain directory names such as `containers/mikroarm5-dashboards`. Check free space:
 
    ```
    /system/resource/print
@@ -114,7 +114,7 @@ Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat`
 /container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
 ```
 
-Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `10m`, also the `compose.yaml` fallback) controls how often `state.json` is written, which covers the 30-day totals, settings, the System page history (max 30 days, about 65 KB) and the Network page traffic history (max 30 days, tens of kB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `10m`, also the `compose.yaml` fallback) controls how often `state.json` is written, which covers the 30-day totals, settings, the System page history (max 30 days, about 65 KB) and the Network page traffic history (max 30 days, about 180 KB for 5 graphed interfaces, at most about 580 KB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
 
 ## 6. Upload and create the container
 
