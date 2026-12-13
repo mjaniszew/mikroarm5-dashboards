@@ -32,7 +32,7 @@ type pages struct {
 
 func loadPages() *pages {
 	p := &pages{byName: map[string]*template.Template{}}
-	for _, n := range []string{"home", "network", "clients", "settings"} {
+	for _, n := range []string{"home", "network", "clients", "system", "settings"} {
 		p.byName[n] = template.Must(template.ParseFS(tplFS, "templates/layout.html", "templates/"+n+".html"))
 	}
 	p.login = template.Must(template.ParseFS(tplFS, "templates/login.html"))
@@ -116,6 +116,7 @@ func (s *server) routePages(mux *http.ServeMux, protect func(http.Handler) http.
 	mux.Handle("GET /{$}", protect(s.page("home", "Dashboard", nil)))
 	mux.Handle("GET /network", protect(s.page("network", "Network", nil)))
 	mux.Handle("GET /clients", protect(s.page("clients", "Clients", nil)))
+	mux.Handle("GET /system", protect(s.page("system", "System", nil)))
 	mux.Handle("GET /settings", protect(s.page("settings", "Settings", func(d *pageData) {
 		set := s.st.Settings()
 		d.WAN = strings.Join(set.WANInterfaces, ", ")

@@ -1,6 +1,7 @@
 {{define "icon-home"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{end}}
 {{define "icon-network"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 16.5h.01M11 16.5h.01M15 16.5h2M12 13V9M8 9a4 4 0 0 1 8 0M5 6.5a8 8 0 0 1 14 0"/></svg>{{end}}
 {{define "icon-clients"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M15.5 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>{{end}}
+{{define "icon-system"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/></svg>{{end}}
 {{define "icon-settings"}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>{{end}}
 {{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" class="logo-ring"/><path d="M9 22V11l7 7 7-7v11" class="logo-m"/></svg>{{end}}
 {{define "wordmark"}}<span class="wordmark">MikroArm5<b>Dashboards</b></span>{{end}}
@@ -20,6 +21,7 @@
 <a href="/"{{if eq .Active "home"}} class="active" aria-current="page"{{end}}>{{template "icon-home"}}<span class="sr">Dashboard</span></a>
 <a href="/network"{{if eq .Active "network"}} class="active" aria-current="page"{{end}}>{{template "icon-network"}}<span class="sr">Network</span></a>
 <a href="/clients"{{if eq .Active "clients"}} class="active" aria-current="page"{{end}}>{{template "icon-clients"}}<span class="sr">Clients</span></a>
+<a href="/system"{{if eq .Active "system"}} class="active" aria-current="page"{{end}}>{{template "icon-system"}}<span class="sr">System</span></a>
 <a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>{{template "icon-settings"}}<span class="sr">Settings</span></a>
 </nav>
 <form class="logout" method="post" action="/logout"><button type="submit" title="Log out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span class="sr">Log out</span></button></form>
@@ -28,7 +30,7 @@
 <header class="topbar">
 {{template "wordmark"}}
 <span class="sep"></span>
-<h1 class="page-title">{{if eq .Active "home"}}{{template "icon-home"}}{{else if eq .Active "network"}}{{template "icon-network"}}{{else if eq .Active "clients"}}{{template "icon-clients"}}{{else}}{{template "icon-settings"}}{{end}}{{.Title}}</h1>
+<h1 class="page-title">{{if eq .Active "home"}}{{template "icon-home"}}{{else if eq .Active "network"}}{{template "icon-network"}}{{else if eq .Active "clients"}}{{template "icon-clients"}}{{else if eq .Active "system"}}{{template "icon-system"}}{{else}}{{template "icon-settings"}}{{end}}{{.Title}}</h1>
 <span class="spacer"></span>
 <span class="clock mono" id="clock">--:--:--</span>
 <span class="router-pill" id="router-pill"><i class="dot" id="router-dot"></i><span id="identity">{{.Identity}}</span></span>

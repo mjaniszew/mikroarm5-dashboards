@@ -504,7 +504,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/", "/network", "/clients", "/settings"} {
+	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
@@ -519,6 +519,7 @@ func TestPagesAuthedActiveNav(t *testing.T) {
 		{"/", `href="/"`, `id="cpu"`},
 		{"/network", `href="/network"`, `id="ifaces"`},
 		{"/clients", `href="/clients"`, `id="wired-clients"`},
+		{"/system", `href="/system"`, `id="hist-cpu-daily"`},
 		{"/settings", `href="/settings"`, `id="wan-input"`},
 	}
 	for _, tc := range cases {
@@ -539,6 +540,33 @@ func TestPagesAuthedActiveNav(t *testing.T) {
 		}
 		if !strings.Contains(body, `action="/logout"`) {
 			t.Errorf("%s: no logout form", tc.path)
+		}
+	}
+}
+
+func TestSystemPageHasNineGraphs(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/system", nil), c).Body.String()
+	for _, m := range []string{"cpu", "mem", "disk"} {
+		for _, p := range []string{"daily", "weekly", "monthly"} {
+			id := "hist-" + m + "-" + p
+			if !strings.Contains(body, `id="`+id+`"`) || !strings.Contains(body, `id="`+id+`-sum"`) {
+				t.Errorf("system page missing %s", id)
+			}
+		}
+	}
+	for _, want := range []string{`data-page="system"`, "Daily (5 min average)", "Weekly (30 min average)",
+		"Monthly (2 h average, 30 days)", "Collecting data…"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("system page missing %q", want)
+		}
+	}
+	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings"} {
+		body := e.do(httptest.NewRequest("GET", p, nil), c).Body.String()
+		i, j, k := strings.Index(body, `href="/clients"`), strings.Index(body, `href="/system"`), strings.Index(body, `href="/settings"`)
+		if j < 0 || !(i < j && j < k) || !strings.Contains(body, `<span class="sr">System</span>`) {
+			t.Errorf("%s: System nav entry missing or misplaced", p)
 		}
 	}
 }
