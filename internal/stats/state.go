@@ -51,6 +51,9 @@ type Persisted struct {
 	// process detect that the router rebooted while it was down.
 	LastUptimeSeconds int64     `json:"lastUptimeSeconds,omitempty"`
 	CountersAt        time.Time `json:"countersAt,omitempty"`
+
+	// ResourceHistory is the CPU/memory/disk history of the System page.
+	ResourceHistory *History `json:"resourceHistory,omitempty"`
 }
 
 // PortSeen is a bridge port and the day ("2006-01-02") it was last seen.
@@ -129,6 +132,8 @@ func emptyPersisted() Persisted {
 		LastCounters: map[string]Bytes{},
 		ClientDaily:  map[string]map[string]Bytes{},
 		ClientPorts:  map[string]PortSeen{},
+
+		ResourceHistory: NewHistory(),
 	}
 }
 
@@ -242,6 +247,7 @@ func (s *State) Export() Persisted {
 
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
+		ResourceHistory:   s.p.ResourceHistory.clone(),
 	}
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
@@ -281,6 +287,12 @@ func (s *State) Import(p Persisted) {
 		p.ClientDaily = map[string]map[string]Bytes{}
 	}
 	p.ClientPorts = copyPorts(p.ClientPorts) // never nil; not aliased with the caller
+	if p.ResourceHistory == nil {
+		p.ResourceHistory = NewHistory()
+	} else {
+		p.ResourceHistory = p.ResourceHistory.clone() // not aliased with the caller
+		p.ResourceHistory.sanitize()
+	}
 	fillNilDays(p.Daily)
 	fillNilDays(p.ClientDaily)
 	if p.Version == 0 {
@@ -296,5 +308,38 @@ func fillNilDays(m map[string]map[string]Bytes) {
 		if v == nil {
 			m[k] = map[string]Bytes{}
 		}
+	}
+}
+
+// SeriesView is one averaged history series for the API.
+type SeriesView struct {
+	Step   int64       `json:"step"`
+	Window int64       `json:"window"`
+	Points []PointView `json:"points"`
+}
+
+// HistoryView is the resource history for the API.
+type HistoryView struct {
+	MemTotal  uint64     `json:"memTotal"`
+	DiskTotal uint64     `json:"diskTotal"`
+	Daily     SeriesView `json:"daily"`
+	Weekly    SeriesView `json:"weekly"`
+	Monthly   SeriesView `json:"monthly"`
+}
+
+// History returns the averaged resource history inside each window ending at now.
+func (s *State) History(now time.Time) HistoryView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.p.ResourceHistory
+	sv := func(x Series) SeriesView {
+		return SeriesView{Step: x.Step, Window: x.Window, Points: x.view(now)}
+	}
+	return HistoryView{
+		MemTotal:  h.MemTotal,
+		DiskTotal: h.DiskTotal,
+		Daily:     sv(h.Daily),
+		Weekly:    sv(h.Weekly),
+		Monthly:   sv(h.Monthly),
 	}
 }

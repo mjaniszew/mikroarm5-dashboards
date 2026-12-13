@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/storage"
 )
 
@@ -249,5 +250,115 @@ func TestSnapshotClientsIsCopy(t *testing.T) {
 	s.Clients[0].MAC = "x"
 	if st.Snapshot().Clients[0].MAC != "AA" {
 		t.Fatal("clients aliased")
+	}
+}
+
+func sampleHistory() *History {
+	h := NewHistory()
+	h.Add(at("2026-12-13T10:00:00Z"), routeros.Resource{CPULoad: 5, FreeMem: 40, TotalMem: 100, FreeHDD: 10, TotalHDD: 50})
+	h.Add(at("2026-12-13T10:05:00Z"), routeros.Resource{CPULoad: 7, FreeMem: 30, TotalMem: 100, FreeHDD: 10, TotalHDD: 50})
+	return h
+}
+
+func TestExportImportResourceHistory(t *testing.T) {
+	in := sampleHistory()
+	st := NewState()
+	st.Import(Persisted{ResourceHistory: in})
+	in.Daily.Points[0].CPU = 999 // Import must not alias the caller
+	exp := st.Export()
+	if !reflect.DeepEqual(exp.ResourceHistory, sampleHistory()) {
+		t.Fatalf("got %+v", exp.ResourceHistory)
+	}
+	exp.ResourceHistory.Daily.Points[0].CPU = 999
+	exp.ResourceHistory.Monthly.Points = append(exp.ResourceHistory.Monthly.Points, Point{T: 1, N: 1})
+	if !reflect.DeepEqual(st.Export().ResourceHistory, sampleHistory()) {
+		t.Fatal("export aliases state")
+	}
+}
+
+func TestImportOldJSONWithoutResourceHistory(t *testing.T) {
+	dir := t.TempDir()
+	old := map[string]any{
+		"version":      1,
+		"settings":     map[string]any{"wanInterfaces": []string{"ether1"}},
+		"daily":        map[string]any{},
+		"lastCounters": map[string]any{},
+	}
+	if err := storage.Save(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st := NewState()
+	st.Import(loaded)
+	v := st.History(at("2026-12-13T10:00:00Z"))
+	for i, s := range []SeriesView{v.Daily, v.Weekly, v.Monthly} {
+		want := []int64{300, 1800, 7200}[i]
+		if s.Step != want || s.Points == nil || len(s.Points) != 0 {
+			t.Fatalf("series %d: %+v", i, s)
+		}
+	}
+	if st.Export().ResourceHistory == nil {
+		t.Fatal("nil history after import")
+	}
+}
+
+func TestImportResetsSeriesWithWrongStep(t *testing.T) {
+	h := sampleHistory()
+	h.Daily.Step = 60
+	h.Weekly.Points = []Point{
+		{T: 1800, N: 1, CPU: 1},
+		{T: 3600, N: 0},         // empty bucket: dropped
+		{T: 3600, N: 1, CPU: 2}, // kept
+		{T: 3600, N: 1, CPU: 3}, // duplicate T: dropped
+		{T: 1800, N: 1, CPU: 4}, // going back: dropped
+		{T: 5400, N: 1, CPU: 5},
+	}
+	st := NewState()
+	st.Import(Persisted{ResourceHistory: h})
+	got := st.Export().ResourceHistory
+	if got.Daily.Step != 300 || got.Daily.Window != 86400 || len(got.Daily.Points) != 0 {
+		t.Fatalf("daily not reset: %+v", got.Daily)
+	}
+	want := []Point{{T: 1800, N: 1, CPU: 1}, {T: 3600, N: 1, CPU: 2}, {T: 5400, N: 1, CPU: 5}}
+	if !reflect.DeepEqual(got.Weekly.Points, want) {
+		t.Fatalf("weekly %+v", got.Weekly.Points)
+	}
+	if !reflect.DeepEqual(got.Monthly, sampleHistory().Monthly) || got.MemTotal != 100 {
+		t.Fatalf("monthly %+v", got.Monthly)
+	}
+
+	h = sampleHistory()
+	h.Monthly.Window = 86400
+	st.Import(Persisted{ResourceHistory: h})
+	if got := st.Export().ResourceHistory; len(got.Monthly.Points) != 0 || got.Monthly.Window != 30*86400 {
+		t.Fatalf("monthly not reset: %+v", got.Monthly)
+	}
+}
+
+func TestStateHistoryView(t *testing.T) {
+	st := NewState()
+	st.Import(Persisted{ResourceHistory: sampleHistory()})
+	v := st.History(at("2026-12-13T10:06:00Z"))
+	if v.MemTotal != 100 || v.DiskTotal != 50 {
+		t.Fatalf("%+v", v)
+	}
+	if v.Daily.Step != 300 || v.Daily.Window != 86400 || v.Weekly.Step != 1800 || v.Monthly.Window != 30*86400 {
+		t.Fatalf("%+v", v)
+	}
+	want := []PointView{
+		{T: at("2026-12-13T10:00:00Z").Unix(), CPU: 5, Mem: 60, Disk: 40},
+		{T: at("2026-12-13T10:05:00Z").Unix(), CPU: 7, Mem: 70, Disk: 40},
+	}
+	if !reflect.DeepEqual(v.Daily.Points, want) {
+		t.Fatalf("daily %+v", v.Daily.Points)
+	}
+	if len(v.Monthly.Points) != 1 || v.Monthly.Points[0].CPU != 6 || v.Monthly.Points[0].Mem != 65 {
+		t.Fatalf("monthly %+v", v.Monthly.Points)
+	}
+	if v := st.History(at("2026-12-14T10:06:00Z")); len(v.Daily.Points) != 0 || len(v.Weekly.Points) != 1 {
+		t.Fatalf("window filter %+v", v)
 	}
 }

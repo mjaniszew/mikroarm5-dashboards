@@ -124,3 +124,39 @@ func (s Series) view(now time.Time) []PointView {
 	}
 	return out
 }
+
+// clone returns a deep copy; nil stays nil.
+func (h *History) clone() *History {
+	if h == nil {
+		return nil
+	}
+	out := *h
+	for _, s := range []*Series{&out.Daily, &out.Weekly, &out.Monthly} {
+		if s.Points != nil {
+			s.Points = append([]Point{}, s.Points...)
+		}
+	}
+	return &out
+}
+
+// sanitize fixes loaded data: a series with other ranges than this version
+// uses is reset, and empty or out of order buckets are dropped.
+func (h *History) sanitize() {
+	fix := func(s *Series, step, window int64) {
+		if s.Step != step || s.Window != window {
+			*s = newSeries(step, window)
+			return
+		}
+		kept := s.Points[:0]
+		for _, p := range s.Points {
+			if p.N == 0 || (len(kept) > 0 && p.T <= kept[len(kept)-1].T) {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		s.Points = kept
+	}
+	fix(&h.Daily, dailyStep, dailyWindow)
+	fix(&h.Weekly, weeklyStep, weeklyWindow)
+	fix(&h.Monthly, monthlyStep, monthlyWindow)
+}
