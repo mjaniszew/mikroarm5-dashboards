@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -79,11 +80,66 @@ func TestSeriesCPURoundsAverage(t *testing.T) {
 	}
 }
 
-func TestSeriesBigBackwardJumpResets(t *testing.T) {
+func TestSeriesClockCorrectionDropsFuturePointsKeepsOlder(t *testing.T) {
+	s := newSeries(300, 86400)
+	for _, ts := range []string{"10:00", "10:05", "10:10", "10:15", "10:20"} {
+		s.add(at("2026-12-13T"+ts+":00Z"), 1, 1, 1)
+	}
+	s.add(at("2026-12-13T10:05:30Z"), 9, 9, 9) // clock corrected back 15 min
+	want := []Point{
+		{T: at("2026-12-13T10:00:00Z").Unix(), N: 1, CPU: 1, Mem: 1, Disk: 1},
+		{T: at("2026-12-13T10:05:00Z").Unix(), N: 1, CPU: 9, Mem: 9, Disk: 9},
+	}
+	if !reflect.DeepEqual(s.Points, want) {
+		t.Fatalf("%+v", s.Points)
+	}
+	s.add(at("2026-12-13T10:10:00Z"), 2, 2, 2) // continues normally afterwards
+	if len(s.Points) != 3 || s.Points[2].T != at("2026-12-13T10:10:00Z").Unix() {
+		t.Fatalf("%+v", s.Points)
+	}
+}
+
+func TestSeriesClockCorrectionLongJumpDoesNotStall(t *testing.T) {
+	s := newSeries(7200, 30*86400)
+	s.add(at("2026-12-10T00:00:00Z"), 1, 1, 1)
+	s.add(at("2026-12-15T00:00:00Z"), 1, 1, 1) // clock jumped 2 days forward
+	s.add(at("2026-12-13T10:00:00Z"), 5, 5, 5) // corrected: must be recorded
+	want := []Point{
+		{T: at("2026-12-10T00:00:00Z").Unix(), N: 1, CPU: 1, Mem: 1, Disk: 1},
+		{T: at("2026-12-13T10:00:00Z").Unix(), N: 1, CPU: 5, Mem: 5, Disk: 5},
+	}
+	if !reflect.DeepEqual(s.Points, want) {
+		t.Fatalf("%+v", s.Points)
+	}
+}
+
+func TestSeriesClockCorrectionFarBeyondWindowDropsAllAhead(t *testing.T) {
 	s := newSeries(300, 86400)
 	s.add(at("2027-06-01T00:00:00Z"), 1, 1, 1)
+	s.add(at("2027-06-01T00:05:00Z"), 1, 1, 1)
 	s.add(at("2026-12-13T10:00:00Z"), 2, 2, 2)
 	if len(s.Points) != 1 || s.Points[0].T != at("2026-12-13T10:00:00Z").Unix() || s.Points[0].CPU != 2 {
+		t.Fatalf("%+v", s.Points)
+	}
+}
+
+func TestSeriesSmallBackwardJitterIgnored(t *testing.T) {
+	s := newSeries(300, 86400)
+	for _, ts := range []string{"10:00", "10:05", "10:10"} {
+		s.add(at("2026-12-13T"+ts+":00Z"), 1, 1, 1)
+	}
+	before := append([]Point{}, s.Points...)
+	s.add(at("2026-12-13T10:09:59Z"), 9, 9, 9) // 1 step back
+	s.add(at("2026-12-13T10:00:01Z"), 9, 9, 9) // 2 steps back
+	if !reflect.DeepEqual(s.Points, before) {
+		t.Fatalf("%+v", s.Points)
+	}
+}
+
+func TestSeriesZeroStepIsNoop(t *testing.T) {
+	var s Series
+	s.add(at("2026-12-13T10:00:00Z"), 1, 1, 1)
+	if len(s.Points) != 0 {
 		t.Fatalf("%+v", s.Points)
 	}
 }
@@ -151,5 +207,15 @@ func TestHistoryLongRunBounded(t *testing.T) {
 	}
 	if len(h.Daily.Points) < 287 || len(h.Monthly.Points) < 359 {
 		t.Fatalf("too few: %d %d", len(h.Daily.Points), len(h.Monthly.Points))
+	}
+}
+
+func TestHistoryAddClampsCPU(t *testing.T) {
+	h := NewHistory()
+	h.Add(at("2026-12-13T10:00:00Z"), routeros.Resource{CPULoad: 250, TotalMem: 1, TotalHDD: 1})
+	for _, s := range []Series{h.Daily, h.Weekly, h.Monthly} {
+		if s.Points[0].CPU != 100 {
+			t.Fatalf("step %d: %+v", s.Step, s.Points[0])
+		}
 	}
 }

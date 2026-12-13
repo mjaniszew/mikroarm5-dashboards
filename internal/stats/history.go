@@ -26,6 +26,7 @@ type Point struct {
 }
 
 // Series is a list of buckets of Step seconds kept for Window seconds.
+// Create it with newSeries; Step must be > 0.
 type Series struct {
 	Step   int64   `json:"step"`
 	Window int64   `json:"window"`
@@ -52,16 +53,27 @@ func NewHistory() *History {
 	}
 }
 
+// add records one sample. The series must come from newSeries (Step > 0);
+// a zero Series is left untouched.
 func (s *Series) add(now time.Time, cpu, mem, disk uint64) {
+	if s.Step <= 0 {
+		return
+	}
 	u := now.Unix()
 	t := u - u%s.Step
-	if n := len(s.Points); n > 0 && s.Points[n-1].T-t > s.Window {
-		s.Points = s.Points[:0] // big backward jump (NTP/RTC fix): restart the series
+	if n := len(s.Points); n > 0 && s.Points[n-1].T-t > 2*s.Step {
+		// Clock corrected back (NTP/RTC fix): drop buckets from the "future",
+		// keep older history and record the sample normally.
+		i := n
+		for i > 0 && s.Points[i-1].T >= t {
+			i--
+		}
+		s.Points = s.Points[:i]
 	}
 	if n := len(s.Points); n > 0 {
 		last := &s.Points[n-1]
 		if t < last.T {
-			return // small backward step: ignore the sample
+			return // small backward jitter (<= 2 steps): ignore the sample
 		}
 		if t == last.T {
 			last.N++
@@ -85,7 +97,7 @@ func (s *Series) add(now time.Time, cpu, mem, disk uint64) {
 func (h *History) Add(now time.Time, r routeros.Resource) {
 	mem, disk := used(r.FreeMem, r.TotalMem), used(r.FreeHDD, r.TotalHDD)
 	h.MemTotal, h.DiskTotal = r.TotalMem, r.TotalHDD
-	cpu := uint64(max(r.CPULoad, 0))
+	cpu := uint64(min(max(r.CPULoad, 0), 100))
 	for _, s := range []*Series{&h.Daily, &h.Weekly, &h.Monthly} {
 		s.add(now, cpu, mem, disk)
 	}
@@ -140,7 +152,7 @@ func (h *History) clone() *History {
 }
 
 // sanitize fixes loaded data: a series with other ranges than this version
-// uses is reset, and empty or out of order buckets are dropped.
+// uses is reset, and empty, misaligned or out of order buckets are dropped.
 func (h *History) sanitize() {
 	fix := func(s *Series, step, window int64) {
 		if s.Step != step || s.Window != window {
@@ -149,7 +161,7 @@ func (h *History) sanitize() {
 		}
 		kept := s.Points[:0]
 		for _, p := range s.Points {
-			if p.N == 0 || (len(kept) > 0 && p.T <= kept[len(kept)-1].T) {
+			if p.N == 0 || p.T%step != 0 || (len(kept) > 0 && p.T <= kept[len(kept)-1].T) {
 				continue
 			}
 			kept = append(kept, p)

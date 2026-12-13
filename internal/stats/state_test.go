@@ -338,6 +338,27 @@ func TestImportResetsSeriesWithWrongStep(t *testing.T) {
 	}
 }
 
+func TestImportDropsMisalignedPoints(t *testing.T) {
+	h := NewHistory()
+	h.Daily.Points = []Point{
+		{T: 300, N: 1, CPU: 1},
+		{T: 450, N: 1, CPU: 2}, // not on a 300 s boundary: dropped
+		{T: 600, N: 1, CPU: 3},
+		{T: 601, N: 1, CPU: 4}, // dropped
+	}
+	h.Weekly.Points = []Point{{T: 300, N: 1}} // 300 % 1800 != 0: dropped
+	st := NewState()
+	st.Import(Persisted{ResourceHistory: h})
+	got := st.Export().ResourceHistory
+	want := []Point{{T: 300, N: 1, CPU: 1}, {T: 600, N: 1, CPU: 3}}
+	if !reflect.DeepEqual(got.Daily.Points, want) {
+		t.Fatalf("daily %+v", got.Daily.Points)
+	}
+	if len(got.Weekly.Points) != 0 {
+		t.Fatalf("weekly %+v", got.Weekly.Points)
+	}
+}
+
 func TestStateHistoryView(t *testing.T) {
 	st := NewState()
 	st.Import(Persisted{ResourceHistory: sampleHistory()})

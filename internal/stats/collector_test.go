@@ -858,6 +858,31 @@ func TestHistorySurvivesPersistRoundTrip(t *testing.T) {
 	}
 }
 
+func TestHistoryEmptySeriesSurvivesPersistRoundTrip(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setRes(routeros.Resource{CPULoad: 33, FreeMem: 10, TotalMem: 100, FreeHDD: 5, TotalHDD: 50}, nil)
+	e.tick(t, 5*time.Second)
+	p := e.st.Export()
+	p.ResourceHistory.Weekly.Points = nil // empty series
+	dir := t.TempDir()
+	if err := storage.Save(dir, p); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st2 := NewState()
+	st2.Import(loaded)
+	v := st2.History(e.now)
+	if v.Weekly.Points == nil || len(v.Weekly.Points) != 0 || v.Weekly.Step != 1800 {
+		t.Fatalf("weekly %+v", v.Weekly)
+	}
+	if len(v.Daily.Points) != 1 || len(v.Monthly.Points) != 1 {
+		t.Fatalf("daily %+v monthly %+v", v.Daily, v.Monthly)
+	}
+}
+
 func TestHistoryAcrossBuckets(t *testing.T) {
 	e := newEnv(t, eth(0, 0))
 	e.now = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
