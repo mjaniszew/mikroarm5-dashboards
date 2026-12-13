@@ -134,12 +134,36 @@ code=$(curl -s -o "$TMP/system.html" -w '%{http_code}' -b "$JAR" "$BASE/system")
 grep -q hist-mem-weekly "$TMP/system.html" || fail "/system has no hist-mem-weekly"
 pass "/system 200 with hist-mem-weekly"
 
+echo "== network history"
+curl -sf -b "$JAR" "$BASE/api/network/history" > "$TMP/net.json" || fail "network history request"
+python3 -m json.tool < "$TMP/net.json" > "$PROOF/network-history.json"
+python3 - "$TMP/net.json" <<'PY4' || { cat "$PROOF/network-history.json"; fail "network history checks"; }
+import json,sys
+d=json.load(open(sys.argv[1]))
+want=["lan_bridge","lte1","vlan10","vlan20","wan_eth1"]
+ok=d["daily"]["step"]==300 and d["monthly"]["step"]==7200 and d["stale"] is False
+ok=ok and [s["name"] for s in d["daily"]["series"]]==want and [s["name"] for s in d["monthly"]["series"]]==want
+wan=[s for s in d["daily"]["series"] if s["name"]=="wan_eth1"][0]["points"]
+ok=ok and len(wan)>=1 and wan[-1]["in"]>0 and wan[-1]["out"]>0
+sys.exit(0 if ok else 1)
+PY4
+pass "/api/network/history steps 300/7200, series = graphing rules, wan_eth1 in/out > 0"
+code=$(curl -s -o "$TMP/network.html" -w '%{http_code}' -b "$JAR" "$BASE/network")
+[ "$code" = 200 ] || fail "/network returned $code"
+grep -q 'id="net-daily"' "$TMP/network.html" && grep -q 'id="net-monthly"' "$TMP/network.html" || fail "/network has no traffic graphs"
+pass "/network 200 with net-daily and net-monthly"
+
 for i in $(seq 1 30); do [ -f "$TMP/state.json" ] && break; sleep 1; done
 [ -f "$TMP/state.json" ] || fail "state.json not created"
 pass "state.json persisted"
 for i in $(seq 1 60); do grep -q resourceHistory "$TMP/state.json" 2>/dev/null && break; sleep 1; done
 grep -q resourceHistory "$TMP/state.json" || fail "state.json has no resourceHistory"
 pass "state.json contains resourceHistory"
+for i in $(seq 1 60); do grep -q trafficHistory "$TMP/state.json" 2>/dev/null && break; sleep 1; done
+grep -q trafficHistory "$TMP/state.json" || fail "state.json has no trafficHistory"
+pass "state.json contains trafficHistory"
+wan_t() { python3 -c 'import json,sys; d=json.load(sys.stdin); print([s for s in d["daily"]["series"] if s["name"]=="wan_eth1"][0]["points"][0]["t"])'; }
+net_t0=$(curl -sf -b "$JAR" "$BASE/api/network/history" | wan_t) || fail "network history before restart"
 first_t() { python3 -c 'import json,sys; print(json.load(sys.stdin)["daily"]["points"][0]["t"])'; }
 hist_t0=$(curl -sf -b "$JAR" "$BASE/api/system/history" | first_t) || fail "history before restart"
 
@@ -157,6 +181,10 @@ hist_t1=$(curl -sf -b "$JAR" "$BASE/api/system/history" | first_t) || fail "hist
 echo "daily.points[0].t before=$hist_t0 after=$hist_t1"
 [ "$hist_t0" = "$hist_t1" ] || fail "resource history lost after restart"
 pass "resource history survives restart"
+net_t1=$(curl -sf -b "$JAR" "$BASE/api/network/history" | wan_t) || fail "network history after restart"
+echo "wan_eth1 daily points[0].t before=$net_t0 after=$net_t1"
+[ "$net_t0" = "$net_t1" ] || fail "traffic history lost after restart"
+pass "traffic history survives restart"
 for i in $(seq 1 30); do grep -q clientDaily "$TMP/state.json" 2>/dev/null && break; sleep 1; done
 grep -q clientDaily "$TMP/state.json" || fail "state.json has no clientDaily"
 pass "state.json contains clientDaily"
