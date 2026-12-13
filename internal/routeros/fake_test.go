@@ -128,3 +128,26 @@ func TestFakeRouterClients(t *testing.T) {
 		t.Errorf("wifi = %+v", d3.Wifi)
 	}
 }
+
+func TestFakeAdvanceVariesMemoryAndDisk(t *testing.T) {
+	f := fake.New()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	ctx := context.Background()
+	mem, hdd := map[uint64]bool{}, map[uint64]bool{}
+	for range 50 {
+		f.Advance()
+		r, err := c.Resource(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.FreeMem == 0 || r.FreeMem > r.TotalMem || r.FreeHDD == 0 || r.FreeHDD > r.TotalHDD {
+			t.Fatalf("out of range: %+v", r)
+		}
+		mem[r.FreeMem], hdd[r.FreeHDD] = true, true
+	}
+	if len(mem) < 2 || len(hdd) < 2 {
+		t.Errorf("distinct free-memory %d, free-hdd-space %d; want >= 2 each", len(mem), len(hdd))
+	}
+}

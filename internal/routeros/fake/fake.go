@@ -210,8 +210,9 @@ func (r *Router) FailNext(status int) {
 }
 
 // Advance grows counters of running interfaces and connections by plausible
-// random amounts and nudges CPU load and temperature. A connection with no
-// bytes yet is replaced by a new one (new .id), as if it had closed.
+// random amounts and nudges CPU load, temperature, free memory and free disk.
+// A connection with no bytes yet is replaced by a new one (new .id), as if it
+// had closed.
 func (r *Router) Advance() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -231,10 +232,23 @@ func (r *Router) Advance() {
 		r.conns[i].repl += 1 + uint64(rand.IntN(400_000))
 	}
 	r.res.CPULoad = rand.IntN(40)
+	r.res.FreeMem = walk(r.res.FreeMem, r.res.TotalMem, 4<<20, 0.30, 0.90)
+	r.res.FreeHDD = walk(r.res.FreeHDD, r.res.TotalHDD, 64<<10, 0.50, 0.95)
 	if r.temp != nil {
 		t := 45 + float64(rand.IntN(200))/10
 		r.temp = &t
 	}
+}
+
+// walk moves v by a random amount in [-step, step] and clamps the result to
+// [lo*total, hi*total]. A zero total leaves v unchanged.
+func walk(v, total uint64, step int64, lo, hi float64) uint64 {
+	if total == 0 {
+		return v
+	}
+	n := int64(v) + rand.Int64N(2*step+1) - step
+	minV, maxV := int64(float64(total)*lo), int64(float64(total)*hi)
+	return uint64(min(max(n, minV), maxV))
 }
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
