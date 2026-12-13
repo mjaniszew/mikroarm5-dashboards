@@ -160,6 +160,15 @@ input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,189,248,.
 .chart.hist-chart { flex: none; min-height: 180px; }
 .hist-sum { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 
+/* Network history */
+.toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.tog { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--line2); border-radius: 6px; background: #16223a; font: 12px/20px var(--mono); cursor: pointer; }
+.tog:hover { background: #1b2944; }
+.tog:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.tog[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+.sw { width: 14px; border-top: 2px solid currentColor; }
+.sw.dash { border-top-style: dashed; margin-left: 4px; }
+
 /* Responsive */
 @media (max-width: 900px) {
   .row { flex-direction: column; }

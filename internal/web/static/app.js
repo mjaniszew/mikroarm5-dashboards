@@ -200,16 +200,19 @@
     }
     return out;
   }
-  function drawHistory(boxId, se, key, maxY, fmtY, color) {
-    var box = $(boxId), pts = se.points, W = box.clientWidth, H = box.clientHeight;
-    if (!pts.length) { box.textContent = ''; box.appendChild(el('p', 'empty', 'Collecting data…')); return; }
+  // lines: [{pts, key, color, fill, dash, w}]; o: {smooth, L (left margin), empty}
+  function drawHistory(boxId, se, lines, maxY, fmtY, o) {
+    var box = $(boxId), W = box.clientWidth, H = box.clientHeight, last = 0;
+    lines.forEach(function (ln) { if (ln.pts.length) { last = Math.max(last, ln.pts[ln.pts.length - 1].t); } });
+    if (!last) { box.textContent = ''; box.appendChild(el('p', 'empty', o.empty || 'Collecting data…')); return; }
     if (!W || !H) { return; }
-    var L = 58, R = 8, T = 10, Y0 = H - 26, ih = Y0 - T, step = se.step, now = Date.now() / 1e3 | 0;
+    var L = o.L || 58, R = 8, T = 10, Y0 = H - 26, ih = Y0 - T, step = se.step, now = Date.now() / 1e3 | 0;
     if (W - L - R < 20) { return; }
-    var x1 = Math.max(now - now % step, pts[pts.length - 1].t), x0 = x1 - se.window;
+    var x1 = Math.max(now - now % step, last), x0 = x1 - se.window;
     function X(t) { return L + (W - L - R) * Math.max(0, t - x0) / (x1 - x0); }
-    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H }), gid = 'g-' + boxId;
-    gradients(s, [[gid, color]]);
+    function f(v) { return v.toFixed(1); }
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H }), gid = 'g-' + boxId + '-';
+    gradients(s, lines.map(function (ln, i) { return [gid + i, ln.color]; }).filter(function (g, i) { return lines[i].fill; }));
     yGrid(s, L, W - R, T, ih, maxY, fmtY);
     var ticks = histTicks(x0, x1, step), skip = Math.ceil(44 * (x1 - x0) / (W - L - R) / (ticks.length > 1 ? ticks[1][0] - ticks[0][0] : 1e9));
     ticks.forEach(function (tk, j) {
@@ -218,17 +221,23 @@
       if (j % skip || x < L + 14 || x > W - R - 14) { return; }
       label(s, x, H - 6, 'middle', tk[1]);
     });
-    // straight lines, broken at gaps > 1.5 steps
-    var segs = [], cur;
-    pts.forEach(function (p, k) {
-      if (!k || p.t - pts[k - 1].t > 1.5 * step) { segs.push(cur = []); }
-      cur.push([X(p.t).toFixed(1), (Y0 - ih * Math.min(p[key], maxY) / maxY).toFixed(1)]);
-    });
-    segs.forEach(function (g) {
-      var d = 'M' + g.join('L').replace(/,/g, ' '), b = ' ' + Y0, e = g[g.length - 1];
-      s.appendChild(svg('path', { d: d + 'L' + e[0] + b + 'L' + g[0][0] + b + 'Z', fill: 'url(#' + gid + ')' }));
-      s.appendChild(svg('path', { d: d, fill: 'none', stroke: color, 'stroke-width': 1.6 }));
-      if (g.length < 2 || g === cur) { s.appendChild(svg('circle', { cx: e[0], cy: e[1], r: 2.5, fill: color })); }
+    // lines broken at gaps > 1.5 steps; smooth like the home chart when o.smooth
+    lines.forEach(function (ln, i) {
+      var segs = [], cur, pts = ln.pts;
+      pts.forEach(function (p, k) {
+        if (!k || p.t - pts[k - 1].t > 1.5 * step) { segs.push(cur = []); }
+        cur.push([X(p.t), Y0 - ih * Math.min(p[ln.key], maxY) / maxY]);
+      });
+      segs.forEach(function (g) {
+        var d = o.smooth ? pathFor(g) : 'M' + g.map(function (q) { return f(q[0]) + ' ' + f(q[1]); }).join('L'), e = g[g.length - 1];
+        if (ln.fill) {
+          s.appendChild(svg('path', { d: d + 'L' + f(e[0]) + ' ' + Y0 + 'L' + f(g[0][0]) + ' ' + Y0 + 'Z', fill: 'url(#' + gid + i + ')' }));
+        }
+        var a = { d: d, fill: 'none', stroke: ln.color, 'stroke-width': ln.w || 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+        if (ln.dash) { a['stroke-dasharray'] = '5 4'; }
+        s.appendChild(svg('path', a));
+        if (g.length < 2 || g === cur) { s.appendChild(svg('circle', { cx: f(e[0]), cy: f(e[1]), r: o.smooth ? 3.5 : 2.5, fill: ln.color })); }
+      });
     });
     box.textContent = '';
     box.appendChild(s);
@@ -248,9 +257,47 @@
       ['daily', 'weekly', 'monthly'].forEach(function (per) {
         var se = d[per], k = m[0], id = 'hist-' + k + '-' + per, max = k === 'cpu' ? 100 : m[1];
         if (!(max > 0)) { max = 1; se.points.forEach(function (p) { max = Math.max(max, p[k] * 1.1); }); }
-        drawHistory(id, se, k, max, k === 'cpu' ? function (v) { return Math.round(v) + '%'; } : fmtBytes, COLORS[k]);
+        drawHistory(id, se, [{ pts: se.points, key: k, color: COLORS[k], fill: true }], max,
+          k === 'cpu' ? function (v) { return Math.round(v) + '%'; } : fmtBytes, {});
         setText(id + '-sum', summary(se.points, k, m[1]));
       });
+    });
+  }
+
+  // ---- network history ----
+  var NET_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fb923c', '#fbbf24', '#f87171', '#94a3b8'];
+  var lastNet, netOff = { daily: {}, monthly: {} }; // per graph: name -> hidden
+  function renderNetHistory(d) {
+    d = lastNet = d || lastNet;
+    if (!d) { return; }
+    ['daily', 'monthly'].forEach(function (per) {
+      var se = d[per], off = netOff[per], tg = $('net-' + per + '-tg'), lines = [], max = 0, any = false;
+      var key = se.series.map(function (sr) { return sr.name; }).join();
+      if (tg.k !== key) { // rebuild buttons only when the interface list changes (keeps focus)
+        tg.k = key;
+        tg.textContent = '';
+        se.series.forEach(function (sr, i) {
+          var b = el('button', 'tog');
+          b.type = 'button';
+          b.style.color = NET_COLORS[i % NET_COLORS.length];
+          b.appendChild(el('i', 'sw'));
+          b.appendChild(document.createTextNode(sr.name + ' IN'));
+          b.appendChild(el('i', 'sw dash'));
+          b.appendChild(document.createTextNode('OUT'));
+          b.addEventListener('click', function () { off[sr.name] = !off[sr.name]; renderNetHistory(); });
+          tg.appendChild(b);
+        });
+      }
+      se.series.forEach(function (sr, i) {
+        var c = NET_COLORS[i % NET_COLORS.length];
+        tg.children[i].setAttribute('aria-pressed', String(!off[sr.name]));
+        any = any || sr.points.length > 0;
+        if (off[sr.name]) { return; }
+        sr.points.forEach(function (p) { max = Math.max(max, p.in, p.out); });
+        lines.push({ pts: sr.points, key: 'in', color: c, fill: true, w: 2 }, { pts: sr.points, key: 'out', color: c, dash: true, w: 1.5 });
+      });
+      drawHistory('net-' + per, se, lines, niceMax(max * 1.1), fmtBps,
+        { smooth: true, L: 78, empty: any ? 'No interface selected' : 'Collecting data…' });
     });
   }
 
@@ -451,11 +498,11 @@
   if (!page) { return; }
   initClock();
   poll('/api/dashboard', page === 'home' ? renderDashboard : renderPill);
-  if (page === 'network') { poll('/api/interfaces', renderInterfaces); }
+  if (page === 'network') { poll('/api/interfaces', renderInterfaces); poll('/api/network/history', renderNetHistory, 60000); }
   if (page === 'clients') { poll('/api/clients', renderClients); }
   if (page === 'settings') { initSettings(); }
   if (page === 'system') { poll('/api/system/history', renderSystem, 60000); }
-  var redraw = { home: drawChart, system: renderSystem }[page], rt;
+  var redraw = { home: drawChart, system: renderSystem, network: renderNetHistory }[page], rt;
   if (redraw) {
     window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { redraw(); }, 150); });
   }

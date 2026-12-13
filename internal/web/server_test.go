@@ -780,7 +780,7 @@ func ptr(s string) *string { return &s }
 // TestStaticAssetBudget guards the embedded asset sizes (hEX S has little RAM/flash).
 func TestStaticAssetBudget(t *testing.T) {
 	e := newEnv(t)
-	for p, max := range map[string]int{"/static/app.js": 20480, "/static/app.css": 15360} {
+	for p, max := range map[string]int{"/static/app.js": 26624, "/static/app.css": 15360} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", p, w.Code)
@@ -826,6 +826,37 @@ func TestNetworkHistoryJSON(t *testing.T) {
 		p := pts[0].(map[string]any)
 		if strings.Join(keys(p), ",") != "in,out,t" || p["in"].(float64) != 800000 || p["out"].(float64) != 400000 {
 			t.Fatalf("%s point %v", name, p) // 1 MB / 10 s = 800 kbps IN, half OUT
+		}
+	}
+}
+
+func TestNetworkPageHasTrafficGraphs(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/network", nil), c).Body.String()
+	for _, want := range []string{`id="net-daily"`, `id="net-monthly"`, `id="net-daily-tg"`, `id="net-monthly-tg"`,
+		"Traffic · last 24 hours", "Traffic · last 30 days", "Collecting data…", `id="ifaces"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("network page missing %q", want)
+		}
+	}
+	if strings.Index(body, `id="net-monthly"`) > strings.Index(body, `id="ifaces"`) {
+		t.Error("graphs must be above the interfaces table")
+	}
+}
+
+func TestAppJSHasNetworkRenderer(t *testing.T) {
+	e := newEnv(t)
+	js := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
+	for _, want := range []string{"'/api/network/history'", "renderNetHistory", "aria-pressed", "network: renderNetHistory"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js missing %s", want)
+		}
+	}
+	css := e.do(httptest.NewRequest("GET", "/static/app.css", nil), nil).Body.String()
+	for _, want := range []string{".toggles", ".tog", ".sw.dash"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("app.css missing %s", want)
 		}
 	}
 }
