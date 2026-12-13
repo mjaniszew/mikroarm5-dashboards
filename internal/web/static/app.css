@@ -153,9 +153,17 @@ input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,189,248,.
 .login-card label { margin-top: 6px; }
 .login-card .btn { margin-top: 16px; }
 
+/* System history */
+.hist-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.hist { min-width: 0; }
+.hist h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.chart.hist-chart { flex: none; min-height: 180px; }
+.hist-sum { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+
 /* Responsive */
 @media (max-width: 900px) {
   .row { flex-direction: column; }
+  .hist-grid { grid-template-columns: 1fr; }
   .bars, .clients-card { width: auto; }
   .client-stats { flex-direction: row; }
   .bar { min-height: 140px; }

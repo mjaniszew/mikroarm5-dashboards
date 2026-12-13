@@ -682,6 +682,22 @@ func TestStatic(t *testing.T) {
 	}
 }
 
+func TestAppJSHasSystemRenderer(t *testing.T) {
+	e := newEnv(t)
+	body := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
+	for _, want := range []string{"'/api/system/history'", "renderSystem", "drawHistory"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js missing %s", want)
+		}
+	}
+	css := e.do(httptest.NewRequest("GET", "/static/app.css", nil), nil).Body.String()
+	for _, want := range []string{".hist-grid", ".hist-chart"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("app.css missing %s", want)
+		}
+	}
+}
+
 func (e *env) loginAs(pw string) int {
 	r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {pw}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
