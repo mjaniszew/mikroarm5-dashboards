@@ -214,3 +214,49 @@ func (h *TrafficHistory) view(now time.Time, present map[string]bool) TrafficVie
 	}
 	return v
 }
+
+// clone returns a deep copy; nil stays nil.
+func (h *TrafficHistory) clone() *TrafficHistory {
+	if h == nil {
+		return nil
+	}
+	out := &TrafficHistory{Graphed: copyStrings(h.Graphed), Ifaces: make(map[string]*IfaceTraffic, len(h.Ifaces))}
+	for n, it := range h.Ifaces {
+		if it == nil {
+			out.Ifaces[n] = nil
+			continue
+		}
+		c := *it
+		for _, s := range []*TrafficSeries{&c.Daily, &c.Monthly} {
+			if s.Points != nil {
+				s.Points = append([]TrafficPoint{}, s.Points...)
+			}
+		}
+		out.Ifaces[n] = &c
+	}
+	return out
+}
+
+// sanitize fixes loaded data like History.sanitize, drops nil entries and
+// normalises the selection (which drops data of names outside it).
+func (h *TrafficHistory) sanitize() {
+	if h.Ifaces == nil {
+		h.Ifaces = map[string]*IfaceTraffic{}
+	}
+	fix := func(s *TrafficSeries, step, window int64) {
+		if s.Step != step || s.Window != window {
+			*s = TrafficSeries{Step: step, Window: window}
+			return
+		}
+		s.Points = clean(s.Points, step, window, func(p TrafficPoint) bool { return p.Ms == 0 })
+	}
+	for n, it := range h.Ifaces {
+		if it == nil {
+			delete(h.Ifaces, n)
+			continue
+		}
+		fix(&it.Daily, dailyStep, dailyWindow)
+		fix(&it.Monthly, monthlyStep, monthlyWindow)
+	}
+	h.SetGraphed(h.Graphed)
+}

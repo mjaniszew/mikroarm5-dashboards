@@ -54,6 +54,9 @@ type Persisted struct {
 
 	// ResourceHistory is the CPU/memory/disk history of the System page.
 	ResourceHistory *History `json:"resourceHistory,omitempty"`
+
+	// TrafficHistory is the per-interface traffic history of the Network page.
+	TrafficHistory *TrafficHistory `json:"trafficHistory,omitempty"`
 }
 
 // PortSeen is a bridge port and the day ("2006-01-02") it was last seen.
@@ -134,6 +137,7 @@ func emptyPersisted() Persisted {
 		ClientPorts:  map[string]PortSeen{},
 
 		ResourceHistory: NewHistory(),
+		TrafficHistory:  NewTrafficHistory(),
 	}
 }
 
@@ -248,6 +252,7 @@ func (s *State) Export() Persisted {
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
 		ResourceHistory:   s.p.ResourceHistory.clone(),
+		TrafficHistory:    s.p.TrafficHistory.clone(),
 	}
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
@@ -292,6 +297,12 @@ func (s *State) Import(p Persisted) {
 	} else {
 		p.ResourceHistory = p.ResourceHistory.clone() // not aliased with the caller
 		p.ResourceHistory.sanitize()
+	}
+	if p.TrafficHistory == nil {
+		p.TrafficHistory = NewTrafficHistory()
+	} else {
+		p.TrafficHistory = p.TrafficHistory.clone() // not aliased with the caller
+		p.TrafficHistory.sanitize()
 	}
 	fillNilDays(p.Daily)
 	fillNilDays(p.ClientDaily)
@@ -347,4 +358,17 @@ func (s *State) History(now time.Time) HistoryView {
 		Stale:     s.snap.Stale,
 		UpdatedAt: s.snap.UpdatedAt,
 	}
+}
+
+// Traffic returns the network history inside each window ending at now.
+func (s *State) Traffic(now time.Time) TrafficView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	present := make(map[string]bool, len(s.snap.Interfaces))
+	for _, v := range s.snap.Interfaces {
+		present[v.Name] = true
+	}
+	v := s.p.TrafficHistory.view(now, present)
+	v.Stale, v.UpdatedAt = s.snap.Stale, s.snap.UpdatedAt
+	return v
 }

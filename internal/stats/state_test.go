@@ -425,3 +425,84 @@ func TestImportDropsStaleAndCapsOversizedSeries(t *testing.T) {
 		t.Fatalf("weekly kept %d..%d", first, last)
 	}
 }
+
+func sampleTraffic() *TrafficHistory {
+	h := NewTrafficHistory()
+	h.SetGraphed([]string{"lan_bridge", "wan_eth1"})
+	h.Add(at("2026-12-13T10:00:05Z"), "wan_eth1", 1000, 500, 5)
+	h.Add(at("2026-12-13T10:05:05Z"), "wan_eth1", 2000, 700, 5)
+	return h
+}
+
+func TestExportImportTrafficHistory(t *testing.T) {
+	in := sampleTraffic()
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: in})
+	in.Ifaces["wan_eth1"].Daily.Points[0].Rx = 999
+	in.Graphed[0] = "x"
+	exp := st.Export()
+	if !reflect.DeepEqual(exp.TrafficHistory, sampleTraffic()) {
+		t.Fatalf("got %+v", exp.TrafficHistory)
+	}
+	exp.TrafficHistory.Ifaces["wan_eth1"].Monthly.Points[0].Rx = 999
+	exp.TrafficHistory.Graphed[0] = "x"
+	if !reflect.DeepEqual(st.Export().TrafficHistory, sampleTraffic()) {
+		t.Fatal("export aliases state")
+	}
+}
+
+func TestImportOldJSONWithoutTrafficHistory(t *testing.T) {
+	st := NewState()
+	st.Import(Persisted{Version: 1})
+	if st.Export().TrafficHistory == nil {
+		t.Fatal("nil traffic history")
+	}
+	v := st.Traffic(at("2026-12-13T10:00:00Z"))
+	if v.Daily.Series == nil || len(v.Daily.Series) != 0 || v.Monthly.Step != 7200 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestImportSanitizesTraffic(t *testing.T) {
+	h := &TrafficHistory{
+		Graphed: []string{"b", "a", "a"},
+		Ifaces: map[string]*IfaceTraffic{
+			"a": {Daily: TrafficSeries{Step: 300, Window: 86400, Points: []TrafficPoint{
+				{T: 300, Ms: 0, Rx: 1}, {T: 301, Ms: 1, Rx: 1}, {T: 600, Ms: 5000, Rx: 1}}},
+				Monthly: TrafficSeries{Step: 60, Window: 60, Points: []TrafficPoint{{T: 60, Ms: 1}}}},
+			"b":     nil,
+			"other": newIfaceTraffic(),
+		},
+	}
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: h})
+	got := st.Export().TrafficHistory
+	if !reflect.DeepEqual(got.Graphed, []string{"a", "b"}) {
+		t.Fatalf("graphed %v", got.Graphed)
+	}
+	if len(got.Ifaces) != 1 || got.Ifaces["a"] == nil {
+		t.Fatalf("ifaces %v", got.Ifaces)
+	}
+	a := got.Ifaces["a"]
+	if len(a.Daily.Points) != 1 || a.Daily.Points[0].T != 600 {
+		t.Fatalf("daily %+v", a.Daily.Points)
+	}
+	if a.Monthly.Step != 7200 || len(a.Monthly.Points) != 0 {
+		t.Fatalf("monthly %+v", a.Monthly)
+	}
+}
+
+func TestStateTrafficView(t *testing.T) {
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: sampleTraffic()})
+	st.snap.Interfaces = []IfaceView{{Name: "lan_bridge"}}
+	st.snap.Stale = true
+	v := st.Traffic(at("2026-12-13T10:06:00Z"))
+	if len(v.Daily.Series) != 2 || v.Daily.Series[0].Name != "lan_bridge" || len(v.Daily.Series[1].Points) != 2 || !v.Stale {
+		t.Fatalf("%+v", v)
+	}
+	st.snap.Interfaces = nil
+	if v := st.Traffic(at("2026-12-13T10:06:00Z")); len(v.Daily.Series) != 1 {
+		t.Fatalf("absent iface without data must be hidden: %+v", v.Daily.Series)
+	}
+}
