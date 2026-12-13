@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -60,5 +61,25 @@ func TestSeedValuesInRange(t *testing.T) {
 	}
 	if cmax-cmin < 10 {
 		t.Errorf("cpu barely varies: %d..%d; want a daily cycle", cmin, cmax)
+	}
+}
+
+func TestSeedTraffic(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h := seedTraffic(now, 30, 5*time.Second)
+	want := []string{"lan_bridge", "lte1", "vlan10", "vlan20", "wan_eth1"}
+	if !reflect.DeepEqual(h.Graphed, want) || len(h.Ifaces) != 5 {
+		t.Fatalf("%v %d", h.Graphed, len(h.Ifaces))
+	}
+	for _, f := range seedIfaces {
+		it := h.Ifaces[f.name]
+		if !near(len(it.Daily.Points), 288) || len(it.Monthly.Points) < 356 || len(it.Monthly.Points) > 361 {
+			t.Errorf("%s: %d/%d points", f.name, len(it.Daily.Points), len(it.Monthly.Points))
+		}
+		for _, p := range it.Daily.Points {
+			if in := float64(p.Rx) * 8000 / float64(p.Ms); in > f.in*1.01 || in <= 0 {
+				t.Fatalf("%s: rate %v outside (0, %v]", f.name, in, f.in)
+			}
+		}
 	}
 }
