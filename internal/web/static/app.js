@@ -191,8 +191,10 @@
   var lastHist;
   // local-time x ticks: 4 h / 1 day / 5 days
   function histTicks(x0, x1, step) {
-    var P = step > 1800 ? 432e3 : step > 300 ? 864e2 : 144e2, o = new Date(x1 * 1e3).getTimezoneOffset() * 60, out = [];
-    for (var t = Math.ceil((x0 - o) / P) * P + o; t <= x1; t += P) {
+    var P = step > 1800 ? 432e3 : step > 300 ? 864e2 : 144e2, out = [];
+    // per-tick tz offset keeps ticks on local boundaries across DST
+    function o(t) { return new Date(t * 1e3).getTimezoneOffset() * 60; }
+    for (var u = Math.ceil((x0 - o(x0)) / P) * P, t; (t = u + o(u)) <= x1; u += P) {
       var d = new Date((t + (P > 144e2 ? 7200 : 0)) * 1e3);
       out.push([t, P < 864e2 ? pad(d.getHours()) + ':00' : P > 864e2 ? pad(d.getDate()) + '.' + pad(d.getMonth() + 1) : d.toString().slice(0, 3)]);
     }
@@ -203,6 +205,7 @@
     if (!pts.length) { box.textContent = ''; box.appendChild(el('p', 'empty', 'Collecting data…')); return; }
     if (!W || !H) { return; }
     var L = 58, R = 8, T = 10, Y0 = H - 26, ih = Y0 - T, step = se.step, now = Date.now() / 1e3 | 0;
+    if (W - L - R < 20) { return; }
     var x1 = Math.max(now - now % step, pts[pts.length - 1].t), x0 = x1 - se.window;
     function X(t) { return L + (W - L - R) * Math.max(0, t - x0) / (x1 - x0); }
     var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H }), gid = 'g-' + boxId;

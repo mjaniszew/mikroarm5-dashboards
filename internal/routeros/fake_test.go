@@ -145,6 +145,12 @@ func TestFakeAdvanceVariesMemoryAndDisk(t *testing.T) {
 		if r.FreeMem == 0 || r.FreeMem > r.TotalMem || r.FreeHDD == 0 || r.FreeHDD > r.TotalHDD {
 			t.Fatalf("out of range: %+v", r)
 		}
+		if fm := float64(r.FreeMem) / float64(r.TotalMem); fm < 0.30 || fm > 0.90 {
+			t.Fatalf("free-memory %.3f of total; want within [0.30, 0.90]", fm)
+		}
+		if fh := float64(r.FreeHDD) / float64(r.TotalHDD); fh < 0.50 || fh > 0.95 {
+			t.Fatalf("free-hdd-space %.3f of total; want within [0.50, 0.95]", fh)
+		}
 		mem[r.FreeMem], hdd[r.FreeHDD] = true, true
 	}
 	if len(mem) < 2 || len(hdd) < 2 {

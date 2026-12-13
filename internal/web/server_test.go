@@ -749,3 +749,17 @@ func TestLimiterBounded(t *testing.T) {
 	}
 }
 func ptr(s string) *string { return &s }
+
+// TestStaticAssetBudget guards the embedded asset sizes (hEX S has little RAM/flash).
+func TestStaticAssetBudget(t *testing.T) {
+	e := newEnv(t)
+	for p, max := range map[string]int{"/static/app.js": 20480, "/static/app.css": 15360} {
+		w := e.do(httptest.NewRequest("GET", p, nil), nil)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", p, w.Code)
+		}
+		if n := w.Body.Len(); n > max {
+			t.Errorf("%s is %d bytes; budget %d", p, n, max)
+		}
+	}
+}
