@@ -157,3 +157,27 @@ func TestFakeAdvanceVariesMemoryAndDisk(t *testing.T) {
 		t.Errorf("distinct free-memory %d, free-hdd-space %d; want >= 2 each", len(mem), len(hdd))
 	}
 }
+
+func TestFakeRouterGraphing(t *testing.T) {
+	f := fake.New()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	rules, err := c.GraphingInterfaces(context.Background())
+	if err != nil || len(rules) != 6 || rules[0] != (routeros.GraphingRule{Interface: "all", Disabled: true}) {
+		t.Fatalf("%+v %v", rules, err)
+	}
+	f.SetGraphing([]fake.GraphRule{{Interface: "all"}})
+	rules, _ = c.GraphingInterfaces(context.Background())
+	if len(rules) != 1 || rules[0] != (routeros.GraphingRule{Interface: "all"}) {
+		t.Fatalf("%+v", rules)
+	}
+	ifs, _ := c.Interfaces(context.Background())
+	found := false
+	for _, i := range ifs {
+		found = found || i.Name == "vlan20"
+	}
+	if !found {
+		t.Error("fake has no vlan20")
+	}
+}

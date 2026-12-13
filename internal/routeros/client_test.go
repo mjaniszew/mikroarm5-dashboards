@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,6 +43,7 @@ func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.
 		"/rest/interface/vlan":                    "vlan.json",
 		"/rest/interface/wifi/registration-table": "wifi_reg.json",
 		"/rest/ip/firewall/connection":            "connection.json",
+		"/rest/tool/graphing/interface":           "graphing_interface.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, ok := r.BasicAuth()
@@ -308,5 +310,33 @@ func TestContextCancel(t *testing.T) {
 func TestClientTimeout(t *testing.T) {
 	if New("http://x/rest", "u", "p", false).http.Timeout != 5*time.Second {
 		t.Error("timeout must be 5s")
+	}
+}
+
+func TestGraphingInterfaces(t *testing.T) {
+	var query string
+	srv := fixtureServerRec(t, nil, func(r *http.Request) {
+		if r.URL.Path == "/rest/tool/graphing/interface" {
+			query = r.URL.Query().Get(".proplist")
+		}
+	})
+	rules, err := newClient(srv).GraphingInterfaces(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []GraphingRule{{"all", true}, {"lan_bridge", false}, {"vlan10", false},
+		{"wan_eth1", false}, {"lte1", false}, {"vlan20", false}}
+	if !reflect.DeepEqual(rules, want) {
+		t.Fatalf("rules = %+v", rules)
+	}
+	if query != "interface,disabled" {
+		t.Errorf(".proplist = %q", query)
+	}
+}
+
+func TestGraphingInterfacesError(t *testing.T) {
+	srv := fixtureServer(t, map[string]string{"/rest/tool/graphing/interface": "500|{}"})
+	if _, err := newClient(srv).GraphingInterfaces(context.Background()); err == nil {
+		t.Fatal("expected error")
 	}
 }

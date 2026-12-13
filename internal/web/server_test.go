@@ -43,6 +43,9 @@ func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 		{Name: "ether3_ap", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
 	}, nil
 }
+func (s *stubClient) GraphingInterfaces(context.Context) ([]routeros.GraphingRule, error) {
+	return nil, nil
+}
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
 
 // Clients returns a wired laptop on ether2 and a phone behind the standalone

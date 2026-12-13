@@ -40,6 +40,12 @@ type Interface struct {
 	TxBytes  uint64
 }
 
+// GraphingRule is one /tool/graphing/interface row. Interface is a name or "all".
+type GraphingRule struct {
+	Interface string
+	Disabled  bool
+}
+
 // Physical reports whether the interface is a physical port.
 func (i Interface) Physical() bool {
 	switch i.Type {
@@ -111,6 +117,7 @@ type Client interface {
 	Resource(ctx context.Context) (Resource, error)
 	Health(ctx context.Context) (Health, error)
 	Interfaces(ctx context.Context) ([]Interface, error)
+	GraphingInterfaces(ctx context.Context) ([]GraphingRule, error)
 	Identity(ctx context.Context) (string, error)
 	Clients(ctx context.Context) (ClientData, error)
 }

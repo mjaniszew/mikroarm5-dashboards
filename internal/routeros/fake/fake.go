@@ -111,6 +111,12 @@ func host(id, mac, port, vid string, local bool) map[string]string {
 	return m
 }
 
+// GraphRule is one /tool/graphing/interface rule.
+type GraphRule struct {
+	Interface string
+	Disabled  bool
+}
+
 // Router is an http.Handler emulating the RouterOS REST API.
 type Router struct {
 	User, Password string
@@ -119,6 +125,7 @@ type Router struct {
 	res      Resource
 	temp     *float64
 	ifaces   []Iface
+	graphing []GraphRule
 	identity string
 	failNext []int
 	wifi     []WifiReg
@@ -148,6 +155,8 @@ func New() *Router {
 			{id: "*A0", src: "12.0.1.249:5353", replySrc: "12.0.1.251:5353"},
 		},
 		nextConn: 0xA1,
+		graphing: []GraphRule{{"all", true}, {"lan_bridge", false}, {"vlan10", false},
+			{"wan_eth1", false}, {"lte1", false}, {"vlan20", false}},
 		ifaces: []Iface{
 			{Name: "ether2_pihole", Type: "ether", Running: true, Rx: 19505, Tx: 2489882},
 			{Name: "ether3_ap", Type: "ether", Running: true, Rx: 4373423, Tx: 13528573},
@@ -157,8 +166,16 @@ func New() *Router {
 			{Name: "lo", Type: "loopback", Running: true},
 			{Name: "lte1", Type: "lte", Running: false},
 			{Name: "vlan10", Type: "vlan", Running: true, Rx: 1000, Tx: 2000},
+			{Name: "vlan20", Type: "vlan", Running: true, Rx: 500, Tx: 800},
 		},
 	}
+}
+
+// SetGraphing replaces the /tool/graphing/interface rules.
+func (r *Router) SetGraphing(list []GraphRule) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.graphing = append([]GraphRule(nil), list...)
 }
 
 // SetInterfaces replaces the interface list.
@@ -293,6 +310,13 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				"running": strconv.FormatBool(f.Running), "disabled": strconv.FormatBool(f.Disabled),
 				"rx-byte": u64(f.Rx), "tx-byte": u64(f.Tx),
 			})
+		}
+		body = list
+	case "/rest/tool/graphing/interface":
+		list := make([]map[string]string, 0, len(r.graphing))
+		for i, g := range r.graphing {
+			list = append(list, map[string]string{".id": "*" + strconv.Itoa(i+1), "interface": g.Interface,
+				"disabled": strconv.FormatBool(g.Disabled), "allow-address": "0.0.0.0/0", "store-on-disk": "false"})
 		}
 		body = list
 	case "/rest/system/identity":

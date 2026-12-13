@@ -29,6 +29,9 @@ type stubClient struct {
 	clients    routeros.ClientData
 	clientsErr error
 	resCalls   int
+	rules      []routeros.GraphingRule
+	rulesErr   error
+	rulesCalls int
 }
 
 func (c *stubClient) Resource(context.Context) (routeros.Resource, error) {
@@ -49,6 +52,12 @@ func (c *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]routeros.Interface{}, c.ifaces...), c.err
+}
+func (c *stubClient) GraphingInterfaces(context.Context) ([]routeros.GraphingRule, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rulesCalls++
+	return append([]routeros.GraphingRule(nil), c.rules...), c.rulesErr
 }
 func (c *stubClient) Identity(context.Context) (string, error) {
 	c.mu.Lock()

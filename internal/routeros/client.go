@@ -161,6 +161,19 @@ func (c *HTTPClient) Interfaces(ctx context.Context) ([]Interface, error) {
 	return out, nil
 }
 
+// GraphingInterfaces implements Client.
+func (c *HTTPClient) GraphingInterfaces(ctx context.Context) ([]GraphingRule, error) {
+	var list []map[string]string
+	if err := c.get(ctx, "/tool/graphing/interface?.proplist=interface,disabled", &list); err != nil {
+		return nil, err
+	}
+	out := make([]GraphingRule, 0, len(list))
+	for _, m := range list {
+		out = append(out, GraphingRule{Interface: m["interface"], Disabled: m["disabled"] == "true"})
+	}
+	return out, nil
+}
+
 // Identity implements Client.
 func (c *HTTPClient) Identity(ctx context.Context) (string, error) {
 	var m map[string]string
