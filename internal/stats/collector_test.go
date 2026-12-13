@@ -28,11 +28,13 @@ type stubClient struct {
 
 	clients    routeros.ClientData
 	clientsErr error
+	resCalls   int
 }
 
 func (c *stubClient) Resource(context.Context) (routeros.Resource, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.resCalls++
 	return c.res, c.err
 }
 func (c *stubClient) Health(context.Context) (routeros.Health, error) {
@@ -351,6 +353,40 @@ func TestRunPersists(t *testing.T) {
 	}
 	if afterCancel.Load() != 1 {
 		t.Fatalf("final persist after cancel: %d", afterCancel.Load())
+	}
+}
+
+// runFor runs a real-clock collector for d and returns the persist count.
+func runFor(t *testing.T, e *env, poll, persist, d time.Duration) int32 {
+	t.Helper()
+	var n atomic.Int32
+	col := NewCollector(e.c, e.st, func(Persisted) error { n.Add(1); return nil },
+		poll, persist, time.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { col.Run(ctx); close(done) }()
+	time.Sleep(d)
+	got := n.Load() // before the final persist on cancel
+	cancel()
+	<-done
+	return got
+}
+
+func TestRunUsesPersistInterval(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	if n := runFor(t, e, time.Hour, 20*time.Millisecond, 500*time.Millisecond); n < 3 {
+		t.Errorf("persists in 500ms with 20ms interval = %d; want >= 3", n)
+	}
+}
+
+func TestRunUsesPollInterval(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	runFor(t, e, 20*time.Millisecond, time.Hour, 500*time.Millisecond)
+	e.c.mu.Lock()
+	n := e.c.resCalls
+	e.c.mu.Unlock()
+	if n < 3 {
+		t.Errorf("Resource calls in 500ms with 20ms poll = %d; want >= 3", n)
 	}
 }
 

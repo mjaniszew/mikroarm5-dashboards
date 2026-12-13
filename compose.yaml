@@ -46,7 +46,7 @@ services:
       ROUTER_USER: ${ROUTER_USER:-${FAKE_ROUTER_USER:-admin}}
       ROUTER_PASSWORD: ${ROUTER_PASSWORD:-${FAKE_ROUTER_PASSWORD:-admin}}
       POLL_INTERVAL: ${POLL_INTERVAL:-5s}
-      PERSIST_INTERVAL: ${PERSIST_INTERVAL:-1m}
+      PERSIST_INTERVAL: ${PERSIST_INTERVAL:-10m}
       TZ: ${TZ:-Europe/Warsaw}
     volumes:
       - ${DASHBOARD_DATA_PATH:-dashboards-data}:/data

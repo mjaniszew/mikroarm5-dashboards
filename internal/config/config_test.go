@@ -49,6 +49,26 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestIntervalsFromEnv(t *testing.T) {
+	for _, tt := range []struct {
+		poll, persist         string
+		wantPoll, wantPersist time.Duration
+	}{
+		{"2s", "30s", 2 * time.Second, 30 * time.Second},
+		{"", "1m30s", 5 * time.Second, 90 * time.Second},
+	} {
+		setEnv(t, map[string]string{"POLL_INTERVAL": tt.poll, "PERSIST_INTERVAL": tt.persist}, "")
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.PollInterval != tt.wantPoll || c.PersistInterval != tt.wantPersist {
+			t.Errorf("POLL_INTERVAL=%q PERSIST_INTERVAL=%q: got %v / %v; want %v / %v",
+				tt.poll, tt.persist, c.PollInterval, c.PersistInterval, tt.wantPoll, tt.wantPersist)
+		}
+	}
+}
+
 func TestMissingRequired(t *testing.T) {
 	for k := range required {
 		t.Run(k, func(t *testing.T) {
