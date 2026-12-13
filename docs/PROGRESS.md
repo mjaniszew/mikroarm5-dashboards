@@ -2,10 +2,11 @@
 
 Plan: docs/superpowers/plans/2026-12-11-implement-dashboards.md
 Plan (connected clients): docs/superpowers/plans/2026-12-12-add-connected-clients.md
+Plan (system resources): docs/superpowers/plans/2026-12-13-add-system-resources-usage.md
 
 ## Current
-- Task: Clients addendum (lease-first merge, bridge ports) – Tasks A and B done
-- Next step: Task C – docker smoke test and real-router re-run to confirm the Apple Watch shows as wireless on ether3_ap
+- Task: System resources history (System page with daily/weekly/monthly CPU, memory and disk graphs)
+- Next step: final review
 - Blockers: none
 
 ## Log
@@ -32,3 +33,16 @@ Plan (connected clients): docs/superpowers/plans/2026-12-12-add-connected-client
 | 2026-12-12 | Clients 10 – Real router | 9a93e69 | 7 wired + 7 wireless (wireless = ether3_ap); scrubbed API + log in docs/proof/api/real. Cross-check: every bound lease is listed; not listed by design: 3 `waiting` leases, 1 bridge MAC without IP on ether3_ap, 1 ARP-only vlan20 neighbour without lease, gateways on lte1/wan_eth1. Two leased clients without a bridge host entry show `lan_bridge` and count as wired. Real screenshots kept out of git pending user approval. |
 | 2026-12-12 | Clients 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, README |
 | 2026-12-12 | Clients addendum – lease-first merge and bridge ports | see git log (`fix(routeros)`, `fix(stats)`, `docs:`) | Fixes the Apple Watch behind ether3_ap shown as wired on `lan_bridge`: bound leases are primary, interface is a bridge port only (Wi-Fi, current host, remembered `clientPorts`), never a bridge or the ARP interface; VLAN from the lease's DHCP server; static-ARP clients need a bridge port. Smoke test and real-router re-run not done yet (Task C). |
+| 2026-12-13 | System 1 – History series | c2a2da3 | `History` with independent 5m/30m/2h series over 24h/7d/30d, bucket count + sums |
+| 2026-12-13 | System 2 – Persistence | ebb4d39 | `resourceHistory` in state.json (optional, version stays 1), sanitize on import |
+| 2026-12-13 | System 3 – Collector sampling | 02db537 | `/system/resource` sample on every successful poll; failed poll records nothing |
+| 2026-12-13 | System 4 – Fake router | 98497a1 | `Advance()` varies free memory and free disk |
+| 2026-12-13 | System 5 – API | 4a43952 | `GET /api/system/history` |
+| 2026-12-13 | System 6 – System page | 3ba919c | `/system` page and nav entry |
+| 2026-12-13 | System 7 – Graphs | 651f5e7 | nine SVG graphs with gaps, max/average/current summaries, 60 s refresh |
+| 2026-12-13 | System Review fixes – history | 3a8e813 | clock correction (backward > 2 steps truncates future buckets), UTC alignment, CPU clamp |
+| 2026-12-13 | System Review fixes – UI | 974b04d | chart edge cases, static asset budget test (app.js <= 20 KB, app.css <= 15 KB) |
+| 2026-12-13 | System 8 – Seed tool | f9e0597 | dev tool writing 30 days of synthetic history for screenshots |
+| 2026-12-13 | System 8 – Docker smoke | 5f1e659 | smoke checks `/api/system/history`, `/system`, `resourceHistory` in state.json and history surviving restart |
+| 2026-12-13 | System 8a – Interval wiring | ef66c45 | compose fallback `PERSIST_INTERVAL` 10m; tests that `POLL_INTERVAL`/`PERSIST_INTERVAL` from env take effect |
+| 2026-12-13 | System 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, README, PROGRESS |

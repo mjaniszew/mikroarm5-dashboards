@@ -1,6 +1,6 @@
 # mikroarm5-dashboards
 
-A tiny, stdlib-only Go web app that runs as a container on MikroTik devices based on 32-bit ARMv5 (developed on a hEX S, RouterOS 7.25). It reads the router's REST API and shows hardware stats (CPU, memory, disk, temperature), live RX/TX rates, WAN totals, per-interface 30-day traffic totals, and the connected LAN clients (wired and wireless lists with name, IP, interface, VLAN, live rates and 30-day totals), behind a login page.
+A tiny, stdlib-only Go web app that runs as a container on MikroTik devices based on 32-bit ARMv5 (developed on a hEX S, RouterOS 7.25). It reads the router's REST API and shows hardware stats (CPU, memory, disk, temperature), live RX/TX rates, WAN totals, per-interface 30-day traffic totals, the connected LAN clients (wired and wireless lists with name, IP, interface, VLAN, live rates and 30-day totals), and a System page with daily/weekly/monthly CPU, memory and disk graphs (5 min / 30 min / 2 h averages like RouterOS Graphing, sampled by the app and kept for 30 days), behind a login page.
 
 ![Dashboard on a real hEX S](docs/proof/screenshots/real/home.png)
 
@@ -25,6 +25,9 @@ go vet ./...
 go run ./cmd/fakerouteros &       # listens on :18080, user/pass admin/admin
 DASHBOARD_USER=dev DASHBOARD_PASSWORD=dev ROUTER_USER=admin ROUTER_PASSWORD=admin \
   ROUTER_ADDRESS=127.0.0.1:18080 DATA_DIR=./data LISTEN_ADDR=:8080 go run ./cmd/mikroarm5-dashboards
+
+# 30 days of synthetic System page history for screenshots (overwrites state.json; run while the app is stopped)
+go run ./cmd/seedhistory -dir ./data
 ```
 
 ## Local test stack (Docker Compose)
@@ -47,4 +50,4 @@ The app runs as `linux/arm/v5` under QEMU by default. Set `PLATFORM=linux/arm64`
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - RouterOS 7.25 setup and troubleshooting
 - [docs/PROGRESS.md](docs/PROGRESS.md) - development log
 
-Security: no login rate limiting and in-memory sessions; expose it on the LAN only.
+Security: failed logins are throttled per client IP (5 failures per 15 minutes, then `429`; each failure also waits ~300 ms), sessions are in memory and there is one shared account; expose it on the LAN only.

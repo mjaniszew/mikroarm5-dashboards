@@ -1,6 +1,6 @@
 # Implementation guide
 
-mikroarm5-dashboards is a stdlib-only Go 1.27 web application (no third-party modules) that polls the RouterOS REST API of the router it runs on and renders four pages (dashboard, network, clients, settings). It is built as a `FROM scratch` linux/arm/v5 image (about 10 MB) for MikroTik devices such as the hEX S (E60iUGS, `architecture-name=arm`).
+mikroarm5-dashboards is a stdlib-only Go 1.27 web application (no third-party modules) that polls the RouterOS REST API of the router it runs on and renders five pages (dashboard, network, clients, system, settings). It is built as a `FROM scratch` linux/arm/v5 image (about 10 MB) for MikroTik devices such as the hEX S (E60iUGS, `architecture-name=arm`).
 
 ## Architecture and data flow
 
@@ -29,12 +29,13 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 |---|---|
 | `cmd/mikroarm5-dashboards` | Wiring, signal handling, JSON slog logging to stdout. Embeds `time/tzdata` so `TZ` works in the scratch image. |
 | `cmd/fakerouteros` | Dev-only fake RouterOS REST server (flags `-listen :18080 -user admin -pass admin`). Used by local dev and the smoke test. |
+| `cmd/seedhistory` | Dev-only tool: writes a `state.json` with 30 days of synthetic resource history (flags `-dir` (required), `-days 30`, `-step 5s`) for screenshots and manual UI checks. Not in the Docker image. |
 | `internal/config` | Reads and validates environment variables; collects all errors; `String()` redacts passwords. |
-| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, plus the seven client tables listed under "Connected clients"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake, `testdata/real` holds scrubbed real responses. |
-| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`) and the connection-tracking accounting (`attribute`). |
-| `internal/storage` | Atomic JSON persistence: write `state.json.tmp`, fsync, rename. |
+| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, plus the seven client tables listed under "Connected clients"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake (`Advance()` also varies CPU, free memory and free disk), `testdata/` holds scrubbed real responses. |
+| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`) and the connection-tracking accounting (`attribute`). `history.go` holds the resource history series (`History`, `Series`, `Point`). |
+| `internal/storage` | Atomic JSON persistence: write a unique `state-*.tmp`, fsync, rename over `state.json`, fsync the directory. |
 | `internal/auth` | Constant-time credential check against env credentials, in-memory sessions (24 h), middleware (redirect to `/login` for pages, 401 JSON for `/api/*`). |
-| `internal/web` | Routes, JSON API, HTML templates and static assets (all `go:embed`), security headers. |
+| `internal/web` | Routes, JSON API, HTML templates and static assets (all `go:embed`), security headers, login throttling (`limiter.go`). |
 
 ## HTTP surface
 
@@ -42,10 +43,11 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 |---|---|---|
 | `GET /healthz` | no | Returns `ok`; used by the smoke test. |
 | `GET /login`, `POST /login`, `POST /logout`, `GET /static/*` | no | Login form, session handling, embedded assets. |
-| `GET /`, `/network`, `/clients`, `/settings` | yes | HTML pages. |
+| `GET /`, `/network`, `/clients`, `/system`, `/settings` | yes | HTML pages. |
 | `GET /api/dashboard` | yes | Dashboard snapshot. |
 | `GET /api/interfaces` | yes | Interface table. |
 | `GET /api/clients` | yes | Connected clients, split into wired and wireless. |
+| `GET /api/system/history` | yes | CPU, memory and disk history (daily, weekly, monthly averages). |
 | `GET /api/settings` | yes | WAN and wireless AP lists. |
 | `POST /api/settings` | yes | Save WAN and/or wireless AP list; requires `Content-Type: application/json`, body limited. |
 
@@ -101,6 +103,20 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
 
 `vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (RX = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is used as the row key; it is not shown as a column.
 
+`GET /api/system/history`:
+
+```json
+{
+  "daily":   {"step": 300,  "window": 86400,   "points": [{"t": 1797159300, "cpu": 3.4, "mem": 92655616, "disk": 25624576}]},
+  "weekly":  {"step": 1800, "window": 604800,  "points": [{"t": 1797157800, "cpu": 2.9, "mem": 92401664, "disk": 25624576}]},
+  "monthly": {"step": 7200, "window": 2592000, "points": [{"t": 1797156000, "cpu": 3.1, "mem": 92303360, "disk": 25620480}]},
+  "memTotal": 536870912, "diskTotal": 134217728,
+  "stale": false, "updatedAt": "2026-12-13T10:55:12Z"
+}
+```
+
+`t` is the bucket start (unix seconds, UTC-aligned), `cpu` the average load in % (one decimal), `mem`/`disk` the average used bytes. Points are sorted by `t`; `points` is `[]` (never `null`) when there is no data yet. `memTotal`/`diskTotal` are the totals from the last sample (0 before the first). `stale`/`updatedAt` mirror `/api/dashboard` (`updatedAt` is `""` before the first successful poll). The System page reloads it every 60 s.
+
 `GET /api/settings` and `POST /api/settings` (body `{"wanInterfaces": "wan_eth1, ether2", "wirelessInterfaces": "ether3_ap"}`):
 
 ```json
@@ -122,11 +138,17 @@ Both body fields are optional; an omitted field keeps its current value. Names a
   "clientPorts": {"02:00:00:00:00:08": {"port": "ether3_ap", "day": "2026-12-12"}},
   "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}},
   "lastUptimeSeconds": 6418,
-  "countersAt": "2026-12-11T12:00:00Z"
+  "countersAt": "2026-12-11T12:00:00Z",
+  "resourceHistory": {
+    "daily":   {"step": 300,  "window": 86400,   "points": [{"t": 1797159300, "n": 60, "c": 204, "m": 5559336960, "d": 1537474560}]},
+    "weekly":  {"step": 1800, "window": 604800,  "points": [{"t": 1797157800, "n": 360, "c": 1044, "m": 33264599040, "d": 9224847360}]},
+    "monthly": {"step": 7200, "window": 2592000, "points": [{"t": 1797156000, "n": 660, "c": 2046, "m": 60920217600, "d": 16909516800}]},
+    "memTotal": 536870912, "diskTotal": 134217728
+  }
 }
 ```
 
-Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) `clientPorts` (last bridge port per MAC and the day it was seen) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted.
+Written atomically every `PERSIST_INTERVAL` (default 10 min), on SIGTERM/SIGINT, and immediately after a settings save. Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) `clientPorts` (last bridge port per MAC and the day it was seen) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted. `resourceHistory` is optional as well: files without it load with an empty history, so `version` stays 1. Its points store the sample count `n` and the sums `c` (CPU %), `m` (used memory bytes) and `d` (used disk bytes) of each bucket (see "Resource history").
 
 Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsyncs it, renames it over `state.json` and fsyncs the directory. Saves are serialised by a mutex in storage and in the collector (`PersistNow` is called from the collector goroutine and from `POST /api/settings`). If `state.json` is corrupt at startup it is renamed to `state.json.corrupt-<unix>` and the app starts with fresh state.
 
@@ -182,6 +204,28 @@ Failure handling: if any client table fails (except a 4xx from the Wi-Fi table),
 
 Router load: seven extra GETs per poll. Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
 
+## Resource history
+
+The System page shows CPU, memory and disk graphs like RouterOS Graphing (`/tool/graphing/resource`), but the data is collected by the app:
+
+- **Why own sampling:** RouterOS does not expose its graph history through the API. `/rest/tool/graphing` returns only `page-refresh`/`store-every`, `/rest/tool/graphing/resource` returns only the rule settings (allowed addresses, `store-on-disk`), and the `/graphs/` web pages serve only rendered GIF images. Graphing therefore does not need to be enabled on the router.
+- **Source:** every successful poll (`Collector.apply`) adds one `/system/resource` sample: `cpu-load` (clamped to 0-100), used memory `total-memory - free-memory` and used disk `total-hdd-space - free-hdd-space` (0 if free > total). A failed poll records nothing, so the graph shows a gap. No extra REST calls.
+- **Series:** three independent series, each fed with every sample, so none is derived from another and an open bucket survives a restart:
+
+  | Series | Step (bucket) | Window | Max points |
+  |---|---|---|---|
+  | daily | 5 min (300 s) | 24 h | 288 |
+  | weekly | 30 min (1800 s) | 7 d | 336 |
+  | monthly | 2 h (7200 s) | 30 d | 360 |
+
+- **Bucket model:** a point holds the bucket start `t`, the sample count `n` and the sums of CPU, memory and disk. A sample in the last bucket increments `n` and the sums; a later bucket appends a new point. Averages are computed only when viewed (`sum / n`, CPU rounded to one decimal), so open buckets average exactly.
+- **Alignment:** `t = unix - unix % step` on the UTC epoch. 2 h buckets therefore start at odd local hours in UTC+1, which is harmless.
+- **Pruning and view filtering:** on every sample, points with `t <= now - window` are dropped. The API view also skips points outside `(now - window, now]` and points with `n = 0`, so a history loaded after a long downtime shows only what is still in range.
+- **Clock correction:** the hEX S has no RTC, so the clock can jump back after NTP sync. If a sample falls more than 2 steps before the last bucket, the clock is treated as corrected: all buckets at or after the sample's bucket are dropped (the "future" points), older history is kept and the sample is recorded normally. A backward jump of up to 2 steps is jitter and the sample is ignored for that series.
+- **Import sanitizing:** when `state.json` is loaded, a series whose `step`/`window` differs from the current ones is reset, and points with `n = 0`, a `t` not aligned to the step, or not strictly increasing `t` are dropped.
+- **Footprint:** at most 984 points (288 + 336 + 360), about 40 KB in RAM and about 65 KB in `state.json`. It is saved with the rest of the state every `PERSIST_INTERVAL` (default 10 min), so up to one interval can be lost on power loss.
+- **UI:** nine inline SVG area charts (CPU 0-100 %, memory and disk from 0 to the total in bytes) with max/average/current like RouterOS (bytes and % for memory and disk). The line breaks where two points are more than 1.5 steps apart (app down or router unreachable). An empty series shows "Collecting data…".
+
 ## Configuration
 
 | Variable | Required | Default | Notes |
@@ -194,24 +238,25 @@ Router load: seven extra GETs per poll. Only the connection table grows with tra
 | `LISTEN_ADDR` | no | `:8080` | |
 | `DATA_DIR` | no | `/data` | Holds `state.json`. |
 | `POLL_INTERVAL` | no | `5s` | Go duration, must be > 0. |
-| `PERSIST_INTERVAL` | no | `10m` | Go duration, must be > 0. |
+| `PERSIST_INTERVAL` | no | `10m` | Go duration, must be > 0. Also covers the resource history. The `compose.yaml` fallback is `10m` too (`POLL_INTERVAL` fallback `5s`); values set in the shell or with `docker run -e` take effect. |
 | `TZ` | no | UTC | IANA name; tzdata is embedded. Decides daily bucket rollover. |
 
 Invalid configuration prints all errors and exits with code 1.
 
 ## UI notes
 
-- Server-rendered Go templates plus one `app.css` (about 12 KB) and one `app.js` (about 14 KB), all embedded in the binary. No external fonts, CDNs or frameworks; gauges, chart and bars are inline SVG built by `app.js`.
-- Pages poll `/api/dashboard`, `/api/interfaces` or `/api/clients` periodically with `fetch` and update in place. A 401 sends the browser to `/login`.
+- Server-rendered Go templates plus one `app.css` and one `app.js` (size budget 15 KB and 20 KB, enforced by `TestStaticAssetBudget`), all embedded in the binary. No external fonts, CDNs or frameworks; gauges, chart and bars are inline SVG built by `app.js`.
+- Pages poll `/api/dashboard`, `/api/interfaces`, `/api/clients` or `/api/system/history` (every 60 s) periodically with `fetch` and update in place. A 401 sends the browser to `/login`.
 - Security headers on every response: `Content-Security-Policy: default-src 'self'; img-src 'self' data:`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. There is no inline script or style, which the CSP requires.
 - Session cookie `session`: random token, `HttpOnly`, `SameSite=Strict`, 24 h, kept in memory (all users must log in again after a restart). No `Secure` flag because the app speaks plain HTTP on the LAN.
 - Screenshots: `docs/proof/screenshots/` (fake router) and `docs/proof/screenshots/real/` (real hEX S).
 
 ## Testing strategy
 
-- `go test ./... -race` and `go vet ./...`: unit tests for config, client (against real scrubbed fixtures and a fake server), storage, collector math (resets, baselines, restarts, day rollover, pruning, physical-only total, WAN), auth and the HTTP layer.
-- `./scripts/docker-smoke.sh`: builds the image, runs it under QEMU `linux/arm/v5` against `cmd/fakerouteros`, and asserts healthz, login, non-zero rates, settings save, wired and wireless clients with a non-zero rate, dashboard client counts matching `/api/clients`, `state.json` written (with `clientDaily`) and settings (WAN and wireless) surviving a restart. Output goes to `docs/proof/api/`.
+- `go test ./... -race` and `go vet ./...`: unit tests for config (including `POLL_INTERVAL`/`PERSIST_INTERVAL` from env and their use by the collector), client (against real scrubbed fixtures and a fake server), storage, collector math (resets, baselines, restarts, day rollover, pruning, physical-only total, WAN), auth and the HTTP layer. Resource history tests (`internal/stats/history_test.go`, `state_test.go`, `collector_test.go`) cover averaging within a bucket, bucket boundaries, window pruning and view filtering, CPU rounding and clamping, clock correction (small jitter, long jumps, jumps beyond the window), bounded size over a long run, persist round-trips, import of old files and sanitizing, and that a failed poll records no sample. `internal/web/server_test.go` covers `/api/system/history` (with data and empty), the System page with nine graphs, the JS renderer, and `TestStaticAssetBudget` (`app.js` <= 20 KB, `app.css` <= 15 KB). `cmd/seedhistory/main_test.go` checks the seeded data.
+- `./scripts/docker-smoke.sh`: builds the image, runs it under QEMU `linux/arm/v5` against `cmd/fakerouteros`, and asserts healthz, login, non-zero rates, settings save, wired and wireless clients with a non-zero rate, dashboard client counts matching `/api/clients`, `/api/system/history` steps 300/1800/7200 with non-zero totals and at least one daily point, `/system` rendering the graphs, `state.json` written (with `clientDaily` and `resourceHistory`), and settings (WAN and wireless) and resource history surviving a restart. Output goes to `docs/proof/api/`.
 - Real-router verification (task 10): the armv5 image run against a real RouterOS 7.25.3 hEX S; evidence in `docs/proof/api/real/` and `docs/proof/screenshots/real/`.
+- Screenshots with weeks of history: `go run ./cmd/seedhistory -dir <dir>` writes a `state.json` with 30 days of synthetic data (daily cycle, growing disk, a 3 h gap 4 days ago); mount that directory as `/data`.
 - `./scripts/build-image.sh` produces `dist/mikroarm5-dashboards-armv5.tar` (classic `docker save` layout via `scripts/to-classic-archive.py`, because RouterOS handles the hybrid OCI/docker archive from modern buildx inconsistently) and `dist/mikroarm5-dashboards-armv5-oci.tar` (raw buildx output, fallback).
 
 ## Known limitations and future work
@@ -227,4 +272,5 @@ Invalid configuration prints all errors and exits with code 1.
 - 30-day totals count only traffic seen while the app runs, plus the delta since last persisted counters after a restart.
 - Per-client traffic comes from connection tracking, so: (1) client-to-client traffic inside the same bridge/VLAN is switched in hardware, never reaches conntrack, and is not counted; (2) the final delta of a connection that closes between two polls is lost; (3) traffic while the app is down is not counted (connection counters are kept in memory only); (4) IPv4 only.
 - A client whose bridge host entry has aged out is shown with its remembered port (and as wireless when that port is in the AP setting). If its port was never seen since the app started keeping `clientPorts` (or not in the last 30 days), the interface is empty (`-`) and it counts as wired until it sends traffic again, even if it is behind a wireless AP.
+- Resource history has no samples while the app is down or the router is unreachable (gaps in the graphs); unlike RouterOS Graphing it has no interface or queue graphs.
 - Possible future work: IPv6/VRF specifics, per-interface history graphs, `Secure` cookie when behind TLS, optional read-only mode without persisted settings.

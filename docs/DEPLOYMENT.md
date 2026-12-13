@@ -56,6 +56,8 @@ The REST API needs both the `rest-api` and `api` policies (without `api` request
 
 The `read` policy is also enough for the Clients page: it covers every table the app reads (`/ip/dhcp-server/lease`, `/ip/arp`, `/interface/bridge/host`, `/interface/vlan`, `/interface/wifi/registration-table` and `/ip/firewall/connection`). No router configuration change is needed for per-client traffic; FastTracked bytes are already included in the connection counters.
 
+The System page graphs need nothing extra either: the app samples `/system/resource` (already covered by `read`) on every poll and keeps its own history, because RouterOS does not expose Graphing data through the API. RouterOS Graphing (`/tool/graphing`) does not need to be enabled.
+
 ## 3. Web service for REST, restricted to the container subnet
 
 REST is served by the `www` (HTTP) or `www-ssl` (HTTPS) service. In RouterOS 7.25 the property is `available-from` (the old `address=` is a deprecated alias).
@@ -110,7 +112,7 @@ Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat`
 /container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
 ```
 
-Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `10m`, also the `compose.yaml` fallback) controls how often `state.json` is written, which covers the 30-day totals, settings and the System page history (max 30 days, about 65 KB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
 
 ## 6. Upload and create the container
 
@@ -150,7 +152,7 @@ Logs are JSON; a healthy start shows `"msg":"starting"` and no errors. Then open
 
 ## 8. Upgrade
 
-State lives in the mount, so it survives:
+State (settings, 30-day totals and the System page history) lives in the mount, so it survives:
 
 ```
 /container/stop dashboards
