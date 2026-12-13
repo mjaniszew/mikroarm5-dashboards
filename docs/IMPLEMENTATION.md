@@ -101,7 +101,7 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
 }
 ```
 
-`vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (RX = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is used as the row key; it is not shown as a column.
+`vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (`rx` = IN = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is used as the row key; it is not shown as a column.
 
 `GET /api/system/history`:
 
@@ -160,7 +160,7 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 - After an app restart, persisted counters are used, so traffic that flowed while the app was down is added to the day of the first poll.
 - Deltas are added to the daily bucket keyed `YYYY-MM-DD` in the process-local timezone (`TZ`). The day rolls over at local midnight, so set `TZ` (for example `Europe/Warsaw`); the default is UTC in the scratch image.
 - Buckets older than 30 days (today plus the 29 previous days) are pruned on each poll. `rx30d`/`tx30d` are sums of the remaining buckets. History of an interface that disappeared stays until it ages out.
-- `totalRxBps` / `totalTxBps` sum the rx / tx rates of physical interfaces only (types `ether`, `wlan`, `wifi`, `lte`), so VLANs, bridges, tunnels and veths do not double count. Rates are from the router's point of view: RX total is everything entering the router on any physical port (WAN downloads, LAN uploads, inter-LAN traffic) and TX total everything leaving it. WAN rx/tx sums the interfaces named in the WAN list (any type).
+- `totalRxBps` / `totalTxBps` sum the rx / tx rates of physical interfaces only (types `ether`, `wlan`, `wifi`, `lte`), so VLANs, bridges, tunnels and veths do not double count. Rates are from the router's point of view: IN total (`totalRxBps`) is everything entering the router on any physical port (WAN downloads, LAN uploads, inter-LAN traffic) and OUT total (`totalTxBps`) everything leaving it. WAN IN/OUT (`rx`/`tx`) sums the interfaces named in the WAN list (any type).
 - Reboot detection: if the router uptime drops below the previous poll's uptime, or, on the first poll after an app restart, is shorter than the time since the persisted counters were recorded (`countersAt`, 5s tolerance), the router rebooted and counters restarted, so the raw current values are the deltas (even if they already exceed the old counters).
 - Counters of interfaces absent from a poll are dropped from `lastCounters`; if the interface returns it is baseline-only. Its daily history stays until it ages out.
 - `/system/health` and `/system/identity` failures are non-fatal: the poll still succeeds (temperature is nil, identity keeps its last value). Unparseable health entries are skipped. Identity is fetched on the first poll and then every 12th poll; `/interface` is requested with `.proplist` to reduce router load.
@@ -195,8 +195,8 @@ Merge rules (`mergeClients`, pure function, keyed by MAC):
 Traffic attribution (`attribute`, called from `Collector.applyClients`):
 
 - Per connection (keyed by `.id` plus both endpoints, because RouterOS reuses `.id` values): `delta = current - last`. A new connection counts its full bytes; a counter drop counts the current value.
-- Strip the port from `src-address`. If that IP belongs to a client, the client's TX += orig delta and RX += repl delta (connections the client started).
-- Strip the port from `reply-src-address`. If that IP is a different client (dst-nat, inter-VLAN, inbound), its RX += orig delta and TX += repl delta.
+- Strip the port from `src-address`. If that IP belongs to a client, the client's OUT (tx) += orig delta and IN (rx) += repl delta (connections the client started).
+- Strip the port from `reply-src-address`. If that IP is a different client (dst-nat, inter-VLAN, inbound), its IN (rx) += orig delta and OUT (tx) += repl delta.
 - The first successful client poll after start, and the first after a router reboot, is baseline only: no bytes, rate 0. Rates are `bytes * 8 / seconds since previous poll`.
 - Deltas go into `clientDaily` (same `YYYY-MM-DD` local-day buckets and 30-day pruning as interfaces) and are saved with the rest of the state.
 

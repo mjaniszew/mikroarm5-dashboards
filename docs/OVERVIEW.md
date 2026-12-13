@@ -8,12 +8,12 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - creadentials are being checked by backend service based on env variables: DASHBOARD_USER, DASHBOARD_PASSWORD
 2. Home page with main Dashboard:
   - Basic Hardware informations: CPU usage, Memory usage, disk usage, device temperature
-  - Basic Network informations: Current RX summarized from all interfaces, curent TX and RX data summarized from interfaces that are on WAN Interfaces List, if WAN Interfaces List is not defined then nothign is displayed for this section
+  - Basic Network informations: Current IN and OUT summarized from all interfaces, current IN and OUT data summarized from interfaces that are on WAN Interfaces List, if WAN Interfaces List is not defined then nothign is displayed for this section
   - Connected clients tile: number of currently connected wired and wireless clients, linking to the Clients page
 3. Network Dashboard page:
-  - Table with list of interfaces, containing data: interface name, interface type, current RX data speed, current RX data speed, and summarised data downloaded and uploaded for last 30 days
+  - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
 4. Clients page:
-  - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current RX and TX speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
+  - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
   - an empty list shows "No Wired Clients" / "No Wireless Clients"
 5. System page:

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -508,6 +509,29 @@ func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
+// Traffic direction labels are IN/OUT everywhere, never RX/TX.
+func TestPagesUseInOutLabels(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	cases := map[string][]string{
+		"/":        {"IN total", "OUT total", "WAN IN", "WAN OUT"},
+		"/network": {"IN speed", "OUT speed"},
+		"/clients": {"IN speed", "OUT speed"},
+	}
+	rxtx := regexp.MustCompile(`\b(RX|TX)\b`)
+	for path, want := range cases {
+		body := e.do(httptest.NewRequest("GET", path, nil), c).Body.String()
+		for _, s := range want {
+			if !strings.Contains(body, s) {
+				t.Errorf("%s: missing label %q", path, s)
+			}
+		}
+		if m := rxtx.FindString(body); m != "" {
+			t.Errorf("%s: still shows %q", path, m)
 		}
 	}
 }

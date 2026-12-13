@@ -1,6 +1,6 @@
 # mikroarm5-dashboards
 
-A tiny, stdlib-only Go web app that runs as a container on MikroTik devices based on 32-bit ARMv5 (developed on a hEX S, RouterOS 7.25). It reads the router's REST API and shows hardware stats (CPU, memory, disk, temperature), live RX/TX rates, WAN totals, per-interface 30-day traffic totals, the connected LAN clients (wired and wireless lists with name, IP, interface, VLAN, live rates and 30-day totals), and a System page with daily/weekly/monthly CPU, memory and disk graphs (5 min / 30 min / 2 h averages like RouterOS Graphing, sampled by the app and kept for 30 days), behind a login page.
+A tiny, stdlib-only Go web app that runs as a container on MikroTik devices based on 32-bit ARMv5 (developed on a hEX S, RouterOS 7.25). It reads the router's REST API and shows hardware stats (CPU, memory, disk, temperature), live IN/OUT rates, WAN totals, per-interface 30-day traffic totals, the connected LAN clients (wired and wireless lists with name, IP, interface, VLAN, live rates and 30-day totals), and a System page with daily/weekly/monthly CPU, memory and disk graphs (5 min / 30 min / 2 h averages like RouterOS Graphing, sampled by the app and kept for 30 days), behind a login page.
 
 ![Dashboard on a real hEX S](docs/proof/screenshots/real/home.png)
 
