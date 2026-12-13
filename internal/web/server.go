@@ -54,6 +54,7 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 	mux.Handle("GET /api/interfaces", protect(http.HandlerFunc(s.apiInterfaces)))
 	mux.Handle("GET /api/clients", protect(http.HandlerFunc(s.apiClients)))
 	mux.Handle("GET /api/system/history", protect(http.HandlerFunc(s.apiSystemHistory)))
+	mux.Handle("GET /api/network/history", protect(http.HandlerFunc(s.apiNetworkHistory)))
 	mux.Handle("GET /api/settings", protect(http.HandlerFunc(s.apiGetSettings)))
 	mux.Handle("POST /api/settings", protect(http.HandlerFunc(s.apiPostSettings)))
 
@@ -181,6 +182,23 @@ func (s *server) apiSystemHistory(w http.ResponseWriter, r *http.Request) {
 		MemTotal: h.MemTotal, DiskTotal: h.DiskTotal, Stale: h.Stale}
 	if !h.UpdatedAt.IsZero() {
 		out.UpdatedAt = h.UpdatedAt.Format(time.RFC3339)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, out)
+}
+
+type trafficJSON struct {
+	Daily     stats.TrafficSeriesView `json:"daily"`
+	Monthly   stats.TrafficSeriesView `json:"monthly"`
+	Stale     bool                    `json:"stale"`
+	UpdatedAt string                  `json:"updatedAt"`
+}
+
+func (s *server) apiNetworkHistory(w http.ResponseWriter, r *http.Request) {
+	v := s.st.Traffic(s.now())
+	out := trafficJSON{Daily: v.Daily, Monthly: v.Monthly, Stale: v.Stale}
+	if !v.UpdatedAt.IsZero() {
+		out.UpdatedAt = v.UpdatedAt.Format(time.RFC3339)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, out)

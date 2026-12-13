@@ -165,7 +165,7 @@ func TestHealthzNoAuth(t *testing.T) {
 
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history"} {
+	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history", "/api/network/history"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -787,6 +787,45 @@ func TestStaticAssetBudget(t *testing.T) {
 		}
 		if n := w.Body.Len(); n > max {
 			t.Errorf("%s is %d bytes; budget %d", p, n, max)
+		}
+	}
+}
+
+func TestNetworkHistoryJSON(t *testing.T) {
+	e := newEnv(t)
+	if w := e.do(httptest.NewRequest("GET", "/api/network/history", nil), nil); w.Code != 401 {
+		t.Fatalf("unauthenticated: %d", w.Code)
+	}
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	m := decode(t, w).(map[string]any)
+	if got := strings.Join(keys(m), ","); got != "daily,monthly,stale,updatedAt" {
+		t.Fatalf("keys %s", got)
+	}
+	for name, step := range map[string]float64{"daily": 300, "monthly": 7200} {
+		g := m[name].(map[string]any)
+		if got := strings.Join(keys(g), ","); got != "series,step,window" || g["step"].(float64) != step {
+			t.Fatalf("%s: %v", name, g)
+		}
+		series := g["series"].([]any)
+		var got []string
+		for _, s := range series {
+			got = append(got, s.(map[string]any)["name"].(string))
+		}
+		if strings.Join(got, ",") != "ether2,ether3_ap,wan_eth1" {
+			t.Fatalf("%s names %v", name, got)
+		}
+		wan := series[2].(map[string]any)
+		pts := wan["points"].([]any)
+		if len(pts) != 1 {
+			t.Fatalf("%s points %v", name, pts)
+		}
+		p := pts[0].(map[string]any)
+		if strings.Join(keys(p), ",") != "in,out,t" || p["in"].(float64) != 800000 || p["out"].(float64) != 400000 {
+			t.Fatalf("%s point %v", name, p) // 1 MB / 10 s = 800 kbps IN, half OUT
 		}
 	}
 }
