@@ -22,18 +22,22 @@ type server struct {
 	log        *slog.Logger
 	pages      *pages
 	lim        *limiter
+	now        func() time.Time
 }
 
 // New builds the HTTP handler.
 func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger) http.Handler {
-	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay))
+	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay), time.Now)
 }
 
-func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter) http.Handler {
+func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter, now func() time.Time) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim}
+	if now == nil {
+		now = time.Now
+	}
+	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim, now: now}
 	s.pages = loadPages()
 
 	mux := http.NewServeMux()
@@ -49,6 +53,7 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 	mux.Handle("GET /api/dashboard", protect(http.HandlerFunc(s.apiDashboard)))
 	mux.Handle("GET /api/interfaces", protect(http.HandlerFunc(s.apiInterfaces)))
 	mux.Handle("GET /api/clients", protect(http.HandlerFunc(s.apiClients)))
+	mux.Handle("GET /api/system/history", protect(http.HandlerFunc(s.apiSystemHistory)))
 	mux.Handle("GET /api/settings", protect(http.HandlerFunc(s.apiGetSettings)))
 	mux.Handle("POST /api/settings", protect(http.HandlerFunc(s.apiPostSettings)))
 
@@ -158,6 +163,28 @@ func buildDashboard(sn stats.Snapshot) dashboardJSON {
 func (s *server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, buildDashboard(s.st.Snapshot()))
+}
+
+type historyJSON struct {
+	Daily     stats.SeriesView `json:"daily"`
+	Weekly    stats.SeriesView `json:"weekly"`
+	Monthly   stats.SeriesView `json:"monthly"`
+	MemTotal  uint64           `json:"memTotal"`
+	DiskTotal uint64           `json:"diskTotal"`
+	Stale     bool             `json:"stale"`
+	UpdatedAt string           `json:"updatedAt"`
+}
+
+func (s *server) apiSystemHistory(w http.ResponseWriter, r *http.Request) {
+	h := s.st.History(s.now())
+	sn := s.st.Snapshot()
+	out := historyJSON{Daily: h.Daily, Weekly: h.Weekly, Monthly: h.Monthly,
+		MemTotal: h.MemTotal, DiskTotal: h.DiskTotal, Stale: sn.Stale}
+	if !sn.UpdatedAt.IsZero() {
+		out.UpdatedAt = sn.UpdatedAt.Format(time.RFC3339)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, out)
 }
 
 type ifaceJSON struct {

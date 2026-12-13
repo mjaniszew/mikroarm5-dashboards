@@ -93,7 +93,7 @@ func newEnv(t *testing.T) *env {
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
 	e.now = e.clk
 	lim := newLimiter(func() time.Time { return e.now }, 0)
-	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim)
+	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now)
 	return e
 }
 
@@ -161,7 +161,7 @@ func TestHealthzNoAuth(t *testing.T) {
 
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients"} {
+	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -208,6 +208,55 @@ func TestDashboardJSON(t *testing.T) {
 	}
 	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSystemHistoryJSON(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/system/history", nil), c)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	m := decode(t, w).(map[string]any)
+	if got := strings.Join(keys(m), ","); got != "daily,diskTotal,memTotal,monthly,stale,updatedAt,weekly" {
+		t.Fatalf("keys %s", got)
+	}
+	if m["memTotal"].(float64) != 100 || m["diskTotal"].(float64) != 0 || m["stale"] != false {
+		t.Fatalf("%v", m)
+	}
+	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	for name, step := range map[string]float64{"daily": 300, "weekly": 1800, "monthly": 7200} {
+		s := m[name].(map[string]any)
+		if got := strings.Join(keys(s), ","); got != "points,step,window" {
+			t.Fatalf("%s keys %s", name, got)
+		}
+		if s["step"].(float64) != step {
+			t.Errorf("%s step %v", name, s["step"])
+		}
+		pts := s["points"].([]any)
+		if len(pts) == 0 {
+			t.Fatalf("%s: no points", name)
+		}
+		p := pts[0].(map[string]any)
+		if got := strings.Join(keys(p), ","); got != "cpu,disk,mem,t" {
+			t.Fatalf("%s point keys %s", name, got)
+		}
+		if p["cpu"].(float64) != 13 || p["mem"].(float64) != 50 {
+			t.Errorf("%s point %v", name, p)
+		}
+	}
+}
+
+func TestSystemHistoryEmpty(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	e.clk = e.clk.Add(40 * 24 * time.Hour) // all points fall outside every window
+	body := e.do(httptest.NewRequest("GET", "/api/system/history", nil), c).Body.String()
+	if strings.Contains(body, "null") || strings.Count(body, `"points":[]`) != 3 {
+		t.Fatalf("points must be empty arrays: %s", body)
 	}
 }
 
