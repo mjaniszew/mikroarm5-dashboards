@@ -835,6 +835,7 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/network", nil), c).Body.String()
 	for _, want := range []string{`id="net-daily"`, `id="net-monthly"`, `id="net-daily-tg"`, `id="net-monthly-tg"`,
+		`role="group" aria-label="Interfaces shown in the 24 hours graph"`, `role="group" aria-label="Interfaces shown in the 30 days graph"`,
 		"Traffic · last 24 hours", "Traffic · last 30 days", "Collecting data…", `id="ifaces"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("network page missing %q", want)
@@ -842,6 +843,17 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 	}
 	if strings.Index(body, `id="net-monthly"`) > strings.Index(body, `id="ifaces"`) {
 		t.Error("graphs must be above the interfaces table")
+	}
+}
+
+func TestNetworkHistoryEmptySeriesNotNull(t *testing.T) {
+	e := newEnv(t)
+	e.st = stats.NewState() // no ticks, no graphed interfaces
+	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk })
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c).Body.String()
+	if n := strings.Count(body, `"series":[]`); n != 2 {
+		t.Fatalf(`want "series":[] for daily and monthly, got %d in %s`, n, body)
 	}
 }
 

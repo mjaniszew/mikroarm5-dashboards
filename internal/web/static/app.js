@@ -233,7 +233,8 @@
         if (ln.fill) {
           s.appendChild(svg('path', { d: d + 'L' + f(e[0]) + ' ' + Y0 + 'L' + f(g[0][0]) + ' ' + Y0 + 'Z', fill: 'url(#' + gid + i + ')' }));
         }
-        var a = { d: d, fill: 'none', stroke: ln.color, 'stroke-width': ln.w || 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+        var a = { d: d, fill: 'none', stroke: ln.color, 'stroke-width': ln.w || 1.6 };
+        if (o.smooth) { a['stroke-linejoin'] = 'round'; a['stroke-linecap'] = 'round'; }
         if (ln.dash) { a['stroke-dasharray'] = '5 4'; }
         s.appendChild(svg('path', a));
         if (g.length < 2 || g === cur) { s.appendChild(svg('circle', { cx: f(e[0]), cy: f(e[1]), r: o.smooth ? 3.5 : 2.5, fill: ln.color })); }
