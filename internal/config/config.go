@@ -72,7 +72,7 @@ func Load() (Config, error) {
 	}
 	c.RouterInsecureTLS = b
 	c.PollInterval = dur("POLL_INTERVAL", "5s")
-	c.PersistInterval = dur("PERSIST_INTERVAL", "10m")
+	c.PersistInterval = dur("PERSIST_INTERVAL", "30m")
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)

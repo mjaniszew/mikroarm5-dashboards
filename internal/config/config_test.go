@@ -41,7 +41,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
 		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
-		c.PollInterval != 5*time.Second || c.PersistInterval != 10*time.Minute {
+		c.PollInterval != 5*time.Second || c.PersistInterval != 30*time.Minute {
 		t.Fatalf("bad defaults: %+v", c)
 	}
 	if c.DashboardUser != "du" || c.RouterUser != "ru" {

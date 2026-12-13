@@ -58,4 +58,5 @@ Plan (network graphs): docs/superpowers/plans/2026-12-13-add-network-usage-graph
 | 2026-12-13 | Network 8 – Seed tool | 0e93143 | seedhistory also writes traffic history for screenshots |
 | 2026-12-13 | Network 9 – Docker smoke | eff5916 | smoke checks `/api/network/history` and traffic history surviving restart; passed, image 10.6 MB |
 | 2026-12-13 | Network 10 – Real router / screenshots | – (no code change) | arm/v5 image (QEMU). Seeded: 288 daily / 359 monthly points per interface, toggles hide lines and rescale the y axis, mobile layout OK, System page unchanged. Real router (15 min 48 s): series = enabled graphing rules (lan_bridge, lte1, vlan10, vlan20, wan_eth1), wan_eth1 bucket bytes match rx30d, history survives restart. Screenshots in docs/proof/screenshots (real ones kept out of git); log in docs/proof/api/network-proof.log |
-| 2026-12-13 | Network 11 – Documentation | (this commit) | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, PROGRESS |
+| 2026-12-13 | Network 11 – Documentation | 74d3412, 33dd3cd, 3eb31e1 | OVERVIEW, IMPLEMENTATION, DEPLOYMENT, PROGRESS |
+| 2026-12-13 | Network 12 – Persist interval | (this commit) | default `PERSIST_INTERVAL` (and compose fallback) raised from 10m to 30m to limit flash wear on the hEX S (state.json up to ~650 KB); docs updated |

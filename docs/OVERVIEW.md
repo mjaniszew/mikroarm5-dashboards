@@ -14,7 +14,7 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
   - two graphs above the table, "Traffic · last 24 hours" and "Traffic · last 30 days", with IN and OUT lines per interface and a toggle button per interface in each graph header
   - graphed interfaces are the ones selected by RouterOS Graphing rules (`/tool/graphing/interface`); with no enabled rule, or an enabled `all` rule, every interface except loopback is graphed (max 16)
-  - the data is sampled by the app on every poll, kept for max 30 days and saved to the data volume every 10 minutes by default
+  - the data is sampled by the app on every poll, kept for max 30 days and saved to the data volume every 30 minutes by default
 4. Clients page:
   - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
@@ -22,7 +22,7 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
 5. System page:
   - daily, weekly and monthly graphs of CPU usage, memory usage and disk usage, with 5 min, 30 min and 2 h averages like RouterOS Graphing, plus max, average and current values for each graph
   - the data is sampled by the app from /system/resource on every poll, because RouterOS does not expose its graph history through the API
-  - history is kept for max 30 days and saved to the data volume every 10 minutes by default
+  - history is kept for max 30 days and saved to the data volume every 30 minutes by default
 6. Settings page:
   - field with possibility to set WAN Interfaces List: comma separated list of interface names defined on mikrotik
   - field with possibility to set Wireless Access Point Interfaces List: comma separated list of interface names where wireless clients are connected (e.g. port of a standalone access point)
