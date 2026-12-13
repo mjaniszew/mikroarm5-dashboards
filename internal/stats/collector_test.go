@@ -794,3 +794,79 @@ func TestClientsPortsKeptOnFailure(t *testing.T) {
 		t.Fatalf("ports changed on failed poll %v", p)
 	}
 }
+
+func (c *stubClient) setRes(r routeros.Resource, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.res, c.err = r, err
+}
+
+func TestTickRecordsResourceHistory(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setRes(routeros.Resource{CPULoad: 20, FreeMem: 25, TotalMem: 100, FreeHDD: 50, TotalHDD: 200}, nil)
+	e.tick(t, 5*time.Second)
+	e.tick(t, 5*time.Second)
+	h := e.st.History(e.now)
+	if len(h.Daily.Points) != 1 {
+		t.Fatalf("daily %+v", h.Daily.Points)
+	}
+	if p := h.Daily.Points[0]; p.CPU != 20 || p.Mem != 75 || p.Disk != 150 {
+		t.Fatalf("%+v", p)
+	}
+	if h.MemTotal != 100 || h.DiskTotal != 200 {
+		t.Fatalf("totals %+v", h)
+	}
+	if n := e.st.Export().ResourceHistory.Daily.Points[0].N; n != 2 {
+		t.Fatalf("n=%d", n)
+	}
+}
+
+func TestTickFailureRecordsNoSample(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setRes(routeros.Resource{CPULoad: 20, TotalMem: 100}, nil)
+	e.tick(t, 5*time.Second)
+	before := e.st.Export().ResourceHistory
+	e.c.setRes(routeros.Resource{CPULoad: 90, TotalMem: 100}, errors.New("down"))
+	e.now = e.now.Add(10 * time.Minute)
+	if err := e.col.Tick(context.Background()); err == nil {
+		t.Fatal("expected error")
+	}
+	if after := e.st.Export().ResourceHistory; !reflect.DeepEqual(before, after) {
+		t.Fatalf("history changed:\n%+v\n%+v", before, after)
+	}
+}
+
+func TestHistorySurvivesPersistRoundTrip(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setRes(routeros.Resource{CPULoad: 33, FreeMem: 10, TotalMem: 100, FreeHDD: 5, TotalHDD: 50}, nil)
+	e.tick(t, 5*time.Second)
+	dir := t.TempDir()
+	if err := storage.Save(dir, e.st.Export()); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st2 := NewState()
+	st2.Import(loaded)
+	if got, want := st2.Export().ResourceHistory, e.st.Export().ResourceHistory; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	if len(st2.History(e.now).Daily.Points) != 1 {
+		t.Fatal("no points after round trip")
+	}
+}
+
+func TestHistoryAcrossBuckets(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.now = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	e.c.setRes(routeros.Resource{CPULoad: 1, TotalMem: 100, TotalHDD: 100}, nil)
+	for i := 0; i < 11*60/5; i++ {
+		e.tick(t, 5*time.Second)
+	}
+	h := e.st.History(e.now)
+	if len(h.Daily.Points) != 3 || len(h.Weekly.Points) != 1 || len(h.Monthly.Points) != 1 {
+		t.Fatalf("lens %d %d %d", len(h.Daily.Points), len(h.Weekly.Points), len(h.Monthly.Points))
+	}
+}

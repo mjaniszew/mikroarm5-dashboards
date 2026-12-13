@@ -115,6 +115,8 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	st.p.ResourceHistory.Add(now, res)
+
 	// Router reboot: counters restarted from zero, so deltas are the raw
 	// values. In-process we compare uptimes; after a restart of this process
 	// the router rebooted if its uptime is shorter than the time since the
