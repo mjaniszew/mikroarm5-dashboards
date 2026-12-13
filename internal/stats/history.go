@@ -60,37 +60,20 @@ func (s *Series) add(now time.Time, cpu, mem, disk uint64) {
 		return
 	}
 	u := now.Unix()
-	t := u - u%s.Step
-	if n := len(s.Points); n > 0 && s.Points[n-1].T-t > 2*s.Step {
-		// Clock corrected back (NTP/RTC fix): drop buckets from the "future",
-		// keep older history and record the sample normally.
-		i := n
-		for i > 0 && s.Points[i-1].T >= t {
-			i--
-		}
-		s.Points = s.Points[:i]
+	pts, t, same, ok := place(s.Points, u, s.Step)
+	s.Points = pts
+	if !ok {
+		return // small backward jitter (<= 2 steps): ignore the sample
 	}
-	if n := len(s.Points); n > 0 {
-		last := &s.Points[n-1]
-		if t < last.T {
-			return // small backward jitter (<= 2 steps): ignore the sample
-		}
-		if t == last.T {
-			last.N++
-			last.CPU += cpu
-			last.Mem += mem
-			last.Disk += disk
-			return
-		}
+	if same {
+		last := &s.Points[len(s.Points)-1]
+		last.N++
+		last.CPU += cpu
+		last.Mem += mem
+		last.Disk += disk
+		return
 	}
-	s.Points = append(s.Points, Point{T: t, N: 1, CPU: cpu, Mem: mem, Disk: disk})
-	cut := 0
-	for cut < len(s.Points) && s.Points[cut].T <= u-s.Window {
-		cut++
-	}
-	if cut > 0 {
-		s.Points = append(s.Points[:0], s.Points[cut:]...)
-	}
+	s.Points = prune(append(s.Points, Point{T: t, N: 1, CPU: cpu, Mem: mem, Disk: disk}), u-s.Window)
 }
 
 // Add records one /system/resource sample in every series.
@@ -162,23 +145,7 @@ func (h *History) sanitize() {
 			*s = newSeries(step, window)
 			return
 		}
-		kept := s.Points[:0]
-		for _, p := range s.Points {
-			if p.N == 0 || p.T%step != 0 || (len(kept) > 0 && p.T <= kept[len(kept)-1].T) {
-				continue
-			}
-			kept = append(kept, p)
-		}
-		if n := len(kept); n > 0 {
-			from := kept[n-1].T - window
-			cut := 0
-			for cut < n && kept[cut].T <= from {
-				cut++
-			}
-			cut = max(cut, n-int(window/step))
-			kept = kept[cut:]
-		}
-		s.Points = kept
+		s.Points = clean(s.Points, step, window, func(p Point) bool { return p.N == 0 })
 	}
 	fix(&h.Daily, dailyStep, dailyWindow)
 	fix(&h.Weekly, weeklyStep, weeklyWindow)
