@@ -2,6 +2,8 @@
 
 A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik devices (developed on a hEX S running RouterOS 7). It reads the router's REST API to display hardware stats and basic network-related information geared toward home users.
 
+![Dashboard on a real hEX S](docs/home-screen.png)
+
 ## Features
 
 - User + passworda authorization, support for https connection to router's API
