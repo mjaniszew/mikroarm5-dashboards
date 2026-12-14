@@ -1,8 +1,15 @@
 # mikroarm5-dashboards
 
-A tiny, stdlib-only Go web app that runs as a container on MikroTik devices based on 32-bit ARMv5 (developed on a hEX S, RouterOS 7.25). It reads the router's REST API and shows hardware stats (CPU, memory, disk, temperature), live IN/OUT rates, WAN totals, per-interface 30-day traffic totals, the connected LAN clients (wired and wireless lists with name, IP, interface, VLAN, live rates and 30-day totals), and a System page with daily/weekly/monthly CPU, memory and disk graphs (5 min / 30 min / 2 h averages like RouterOS Graphing, sampled by the app and kept for 30 days), behind a login page.
+A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik devices (developed on a hEX S running RouterOS 7). It reads the router's REST API to display hardware stats and basic network-related information geared toward home users.
 
-![Dashboard on a real hEX S](docs/proof/screenshots/real/home.png)
+## Features
+
+- User + passworda authorization, support for https connection to router's API
+- Main Dashboard with live informations: hardware stats, live traffic, connected clients
+- Network tab with Traffic data, and list of Router interfaces
+- Clients tab with currently connected Wired and Wireless clients, static and dhcp leases
+- Hardware tab with historical data from last 30 days regarding CPU, memory and disk usage
+
 
 ## Quick start
 
@@ -48,6 +55,21 @@ The app runs as `linux/arm/v5` under QEMU by default. Set `PLATFORM=linux/arm64`
 - [docs/OVERVIEW.md](docs/OVERVIEW.md) - purpose and features
 - [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) - architecture, API, persistence, limitations
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - RouterOS 7.25 setup and troubleshooting
-- [docs/PROGRESS.md](docs/PROGRESS.md) - development log
 
 Security: failed logins are throttled per client IP (5 failures per 15 minutes, then `429`; each failure also waits ~300 ms), sessions are in memory and there is one shared account; expose it on the LAN only.
+
+## Contributions
+
+I do not plan to heavily invest in the development of this project, nor will I spend much time here discussing features, though I might occasionally accept contributions. If you want to see certain features tailored to your needs, I encourage you to fork it. 
+
+It's MIT-licensed, feel free to take it, and make it your own.
+
+## Credits & disclaimers
+
+This app has been designed and scoped by human ([me](https://github.com/mjaniszew)), but implemented using AI.
+
+This project was heavily inspired by [MicroDash](https://github.com/SecOps-7/MikroDash). In fact, the UI is a direct visual clone. I originally wanted to use MikroDash, but because it doesn't support the ARMv5 architecture of the MikroTik hEX S (2025), I built my own lightweight Go web app in a minimal container to cover my basic needs without extra bells and whistles. Be sure to check out MikroDash and give kudos to its creator for their tremendous work.
+
+## Licence
+
+This project is MIT Licenced (see [LICENCE](./LICENSE)). Feel free to use and modify it as you wish.
