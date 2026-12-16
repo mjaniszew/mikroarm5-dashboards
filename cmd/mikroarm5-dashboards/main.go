@@ -3,13 +3,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -22,6 +25,7 @@ import (
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/stats"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/storage"
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/tlscert"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/web"
 )
 
@@ -68,7 +72,14 @@ func run() int {
 	persist := func(p stats.Persisted) error { return storage.Save(cfg.DataDir, p) }
 	col := stats.NewCollector(client, st, persist, cfg.PollInterval, cfg.PersistInterval, nil, logger)
 
+	tlsCfg, err := setupTLS(cfg, logger)
+	if err != nil {
+		logger.Error("cannot set up https", "err", err)
+		return 1
+	}
+
 	am := auth.New(cfg.DashboardUser, cfg.DashboardPassword, 24*time.Hour, nil)
+	am.SetSecureCookies(tlsCfg != nil)
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           web.New(st, am, col.PersistNow, logger),
@@ -87,8 +98,20 @@ func run() int {
 	wg.Add(1)
 	go func() { defer wg.Done(); col.Run(collCtx) }()
 
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		logger.Error("cannot listen", "addr", cfg.ListenAddr, "err", err)
+		cancelColl()
+		wg.Wait()
+		return 1
+	}
+	scheme := "http"
+	if tlsCfg != nil {
+		scheme = "https"
+	}
+	logger.Info("listening", "addr", ln.Addr().String(), "scheme", scheme)
 	srvErr := make(chan error, 1)
-	go func() { srvErr <- srv.ListenAndServe() }()
+	go func() { srvErr <- serve(srv, ln, tlsCfg) }()
 
 	code := 0
 	select {
@@ -107,4 +130,33 @@ func run() int {
 	cancelColl()
 	wg.Wait()
 	return code
+}
+
+// setupTLS returns the HTTPS settings when DASHBOARD_HTTPS is on, else nil.
+// A valid cert.pem + key.pem in DATA_DIR/tls is used as-is; otherwise a
+// self-signed certificate is generated in memory (nothing is written).
+func setupTLS(cfg config.Config, logger *slog.Logger) (*tls.Config, error) {
+	if !cfg.DashboardHTTPS {
+		return nil, nil
+	}
+	dir := filepath.Join(cfg.DataDir, "tls")
+	cert, info, err := tlscert.Load(dir, nil)
+	if err != nil {
+		return nil, err
+	}
+	if info.Warning != "" {
+		logger.Warn(info.Warning)
+	}
+	logger.Info("https certificate", "source", string(info.Source), "sha256", info.Fingerprint,
+		"notAfter", info.NotAfter.UTC().Format(time.RFC3339))
+	return tlscert.ServerConfig(cert), nil
+}
+
+// serve runs srv on ln, over TLS when tlsCfg is not nil.
+func serve(srv *http.Server, ln net.Listener, tlsCfg *tls.Config) error {
+	if tlsCfg == nil {
+		return srv.Serve(ln)
+	}
+	srv.TLSConfig = tlsCfg
+	return srv.ServeTLS(ln, "", "")
 }
