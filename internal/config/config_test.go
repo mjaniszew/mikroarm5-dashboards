@@ -13,7 +13,7 @@ var required = map[string]string{
 	"ROUTER_PASSWORD":    "routersecret-abc",
 }
 
-var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL"}
+var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL", "DASHBOARD_HTTPS"}
 
 func setEnv(t *testing.T, extra map[string]string, skip string) {
 	t.Helper()
@@ -41,7 +41,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
 		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
-		c.PollInterval != 5*time.Second || c.PersistInterval != 30*time.Minute {
+		c.PollInterval != 5*time.Second || c.PersistInterval != 30*time.Minute || c.DashboardHTTPS {
 		t.Fatalf("bad defaults: %+v", c)
 	}
 	if c.DashboardUser != "du" || c.RouterUser != "ru" {
@@ -66,6 +66,29 @@ func TestIntervalsFromEnv(t *testing.T) {
 			t.Errorf("POLL_INTERVAL=%q PERSIST_INTERVAL=%q: got %v / %v; want %v / %v",
 				tt.poll, tt.persist, c.PollInterval, c.PersistInterval, tt.wantPoll, tt.wantPersist)
 		}
+	}
+}
+
+func TestDashboardHTTPS(t *testing.T) {
+	for _, tt := range []struct {
+		val  string
+		want bool
+	}{
+		{"", false}, {"True", true}, {"true", true}, {"1", true},
+		{"False", false}, {"false", false}, {"0", false},
+	} {
+		setEnv(t, map[string]string{"DASHBOARD_HTTPS": tt.val}, "")
+		c, err := Load()
+		if err != nil {
+			t.Fatalf("DASHBOARD_HTTPS=%q: %v", tt.val, err)
+		}
+		if c.DashboardHTTPS != tt.want {
+			t.Errorf("DASHBOARD_HTTPS=%q: got %v, want %v", tt.val, c.DashboardHTTPS, tt.want)
+		}
+	}
+	setEnv(t, map[string]string{"DASHBOARD_HTTPS": "maybe"}, "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DASHBOARD_HTTPS") {
+		t.Fatalf("want error naming DASHBOARD_HTTPS, got %v", err)
 	}
 }
 

@@ -19,6 +19,7 @@ type Config struct {
 	RouterScheme      string
 	RouterInsecureTLS bool
 	ListenAddr        string
+	DashboardHTTPS    bool
 	DataDir           string
 	PollInterval      time.Duration
 	PersistInterval   time.Duration
@@ -71,6 +72,11 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("ROUTER_INSECURE_TLS: invalid bool: %v", err))
 	}
 	c.RouterInsecureTLS = b
+	h, err := strconv.ParseBool(getenv("DASHBOARD_HTTPS", "false"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("DASHBOARD_HTTPS: invalid bool: %v", err))
+	}
+	c.DashboardHTTPS = h
 	c.PollInterval = dur("POLL_INTERVAL", "5s")
 	c.PersistInterval = dur("PERSIST_INTERVAL", "30m")
 
