@@ -28,6 +28,9 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - field with possibility to set Wireless Access Point Interfaces List: comma separated list of interface names where wireless clients are connected (e.g. port of a standalone access point)
   - save button for each field: saves current settings
 7. Left sided menu for navigating between pages: Dashboard, Network, Clients, System, Settings.
+8. Secured connection (optional):
+  - env variable DASHBOARD_HTTPS (true/false, default false) switches the dashboards from http to https on the same port
+  - with https on, a self-signed certificate is generated in memory on every start (nothing written to flash), unless the user provides own `cert.pem` and `key.pem` in the `tls` folder of the data volume, which are then used and never modified (expired or incomplete ones are ignored with a warning)
 
 # Supported architectures / devices
 

@@ -114,7 +114,21 @@ Adjust `place-before` to sit above the default `drop invalid`/`drop not dst-nat`
 /container/envs/add list=ENV_DASH key=TZ value=Europe/Warsaw
 ```
 
-Optional: `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `30m`, also the `compose.yaml` fallback; chosen to limit flash wear, lower it if you keep data on a USB stick) controls how often `state.json` is written, which covers the 30-day totals, settings, the System page history (max 30 days, about 65 KB) and the Network page traffic history (max 30 days, about 180 KB for 5 graphed interfaces, at most about 580 KB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+Optional: `DASHBOARD_HTTPS` (see [HTTPS for the dashboards](#https-for-the-dashboards)), `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `POLL_INTERVAL`, `PERSIST_INTERVAL` (see `docs/IMPLEMENTATION.md`). `PERSIST_INTERVAL` (default `30m`, also the `compose.yaml` fallback; chosen to limit flash wear, lower it if you keep data on a USB stick) controls how often `state.json` is written, which covers the 30-day totals, settings, the System page history (max 30 days, about 65 KB) and the Network page traffic history (max 30 days, about 180 KB for 5 graphed interfaces, at most about 580 KB). Set `TZ` to your timezone; it defines when the daily buckets for the 30-day totals roll over. The `src` directory is created on first use. Env values are readable by anyone with `/container/envs` access (`full` users), so use strong unique passwords.
+
+### HTTPS for the dashboards
+
+To serve the dashboards over HTTPS instead of plain HTTP (same port 8080, so the dst-nat and filter rules from step 4 stay as they are):
+
+```
+/container/envs/add list=ENV_DASH key=DASHBOARD_HTTPS value=true
+```
+
+The dashboard is then at `https://192.168.88.1:8080`. Plain `http://` on that port gets `400 Client sent an HTTP request to an HTTPS server`.
+
+- **Default: self-signed certificate in memory.** On every start the app generates a new self-signed certificate (ECDSA P-256) and never writes it to flash. The browser shows a warning ("Your connection is not private" / "Potential Security Risk"); accept it once per restart. To make sure you are talking to the container, compare the SHA-256 fingerprint in the browser's certificate viewer with the `"msg":"https certificate"` line in `/log/print where topics~"container"` (`"source":"generated","sha256":"AB:CD:..."`).
+- **Optional: your own certificate.** Put a PEM certificate (with any intermediates) as `cert.pem` and its unencrypted PEM private key as `key.pem` into a `tls` folder of the data mount, i.e. `disk1/mikroarm5-data/tls/` on the router (upload with WinBox/WebFig Files or `scp`), then restart the container. The log shows `"source":"provided"`. The app only reads these files: it never overwrites, renews or deletes them. If the certificate expires or one of the files is deleted, the app logs a warning and falls back to an in-memory self-signed certificate on its next start; replace the files and restart to switch back. Unparseable or mismatched files stop the container with `cannot set up https`.
+- The session cookie gets the `Secure` flag with HTTPS on. HSTS is not sent, so setting `DASHBOARD_HTTPS=false` again returns to plain HTTP without browser trouble.
 
 ## 6. Upload and create the container
 
@@ -146,10 +160,12 @@ If `/container/add` complains about unknown parameters, run `/container/add ?` (
 /log/print where topics~"container"
 ```
 
-Logs are JSON; a healthy start shows `"msg":"starting"` and no errors. Then open `http://192.168.88.1:8080` (or `http://172.17.0.2:8080`), log in with the dashboard credentials. The status pill should be live, not "stale". Reference screenshot: `docs/proof/screenshots/real/home.png`. Check from the router:
+Logs are JSON; a healthy start shows `"msg":"starting"` and no errors. Then open `http://192.168.88.1:8080` (or `http://172.17.0.2:8080`; `https://` with `DASHBOARD_HTTPS=true`), log in with the dashboard credentials. The status pill should be live, not "stale". Reference screenshot: `docs/proof/screenshots/real/home.png`. Check from the router:
 
 ```
 /tool/fetch url="http://172.17.0.2:8080/healthz" output=user
+# with DASHBOARD_HTTPS=true (self-signed certificate):
+/tool/fetch url="https://172.17.0.2:8080/healthz" check-certificate=no output=user
 ```
 
 ## 8. Upgrade
@@ -178,6 +194,9 @@ Upload the new tar, then repeat the `/container/add ...` and `/container/start` 
 | Client traffic looks too low | Traffic between two clients in the same bridge/VLAN is switched in hardware and never seen by connection tracking, so it is not counted; only traffic routed by the router (internet, inter-VLAN) is. |
 | Network graphs show an unexpected set of interfaces or none | The set follows `/tool/graphing/interface` (enabled rules; `all` or no enabled rule means every non-loopback interface, max 16). Changes apply within about a minute. If the rules cannot be read, the app logs a warning once and keeps the last selection. Graphs fill only from app start; polls more than 10 minutes apart leave a gap. Disabling or removing a Graphing rule drops that interface's stored history at once (as RouterOS does); with `all`/no rule, an interface that disappears keeps its history until it ages out. |
 | WAN section missing | Set the WAN interface names in Settings; the section is hidden when the list is empty. Unknown names are flagged in Settings. |
+| Browser shows "not secure" / certificate warning | Expected with `DASHBOARD_HTTPS=true` and no own certificate: the in-memory self-signed certificate is new after every restart. Verify the fingerprint against the `https certificate` log line, or provide your own `cert.pem`/`key.pem` in `tls/` of the data mount. |
+| `400 Client sent an HTTP request to an HTTPS server` / `ERR_SSL_PROTOCOL_ERROR` | Scheme mismatch: use `https://` when `DASHBOARD_HTTPS=true`, `http://` otherwise. |
+| Container exits with `cannot set up https` | `cert.pem`/`key.pem` in `tls/` of the data mount cannot be parsed or do not belong together. Fix or remove them. |
 | Settings/history lost after upgrade | The mount was not reused or `DATA_DIR` was changed; the state file is `/data/state.json`. |
 
 ## Sources (MikroTik documentation, checked 2026-12-11)

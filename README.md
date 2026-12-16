@@ -7,6 +7,7 @@ A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik device
 ## Features
 
 - User + passworda authorization, support for https connection to router's API
+- Optional HTTPS for the dashboards themselves (`DASHBOARD_HTTPS=true`), with a self-signed certificate generated in memory or your own certificate
 - Main Dashboard with live informations: hardware stats, live traffic, connected clients
 - Network tab with Traffic data, and list of Router interfaces
 - Clients tab with currently connected Wired and Wireless clients, static and dhcp leases
@@ -21,7 +22,7 @@ A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik device
 
 Then follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): enable containers, create a read-only REST user, create veth/bridge, set env vars, upload the tar, `/container/add`, `/container/start`.
 
-Required environment: `DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER`, `ROUTER_PASSWORD`. Optional: `ROUTER_ADDRESS`, `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `LISTEN_ADDR`, `DATA_DIR`, `POLL_INTERVAL`, `PERSIST_INTERVAL`, `TZ` (details in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)).
+Required environment: `DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER`, `ROUTER_PASSWORD`. Optional: `DASHBOARD_HTTPS`, `ROUTER_ADDRESS`, `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `LISTEN_ADDR`, `DATA_DIR`, `POLL_INTERVAL`, `PERSIST_INTERVAL`, `TZ` (details in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)).
 
 ## Development
 
@@ -43,6 +44,7 @@ go run ./cmd/seedhistory -dir ./data
 
 ```sh
 docker compose up --build        # app + fake RouterOS, http://127.0.0.1:8080 (admin / admin)
+DASHBOARD_HTTPS=true docker compose up --build   # same over https://127.0.0.1:8080 (self-signed)
 docker compose down -v           # stop and drop the data volume
 
 # against a real router (credentials come from your shell, never from a file)
@@ -58,7 +60,7 @@ The app runs as `linux/arm/v5` under QEMU by default. Set `PLATFORM=linux/arm64`
 - [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) - architecture, API, persistence, limitations
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - RouterOS 7.25 setup and troubleshooting
 
-Security: failed logins are throttled per client IP (5 failures per 15 minutes, then `429`; each failure also waits ~300 ms), sessions are in memory and there is one shared account; expose it on the LAN only.
+Security: failed logins are throttled per client IP (5 failures per 15 minutes, then `429`; each failure also waits ~300 ms), sessions are in memory and there is one shared account; expose it on the LAN only. With `DASHBOARD_HTTPS=true` the login and session cookie travel over TLS (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#https-for-the-dashboards)).
 
 ## Contributions
 
