@@ -20,6 +20,7 @@ type Manager struct {
 	user, pass [32]byte
 	ttl        time.Duration
 	now        func() time.Time
+	secure     bool
 
 	mu       sync.Mutex
 	sessions map[string]time.Time
@@ -38,6 +39,9 @@ func New(user, password string, ttl time.Duration, now func() time.Time) *Manage
 		sessions: map[string]time.Time{},
 	}
 }
+
+// SetSecureCookies marks session cookies Secure (HTTPS only). Call before serving.
+func (m *Manager) SetSecureCookies(on bool) { m.secure = on }
 
 // Check compares credentials in constant time.
 func (m *Manager) Check(user, password string) bool {
@@ -61,7 +65,7 @@ func (m *Manager) Create(w http.ResponseWriter) {
 	m.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: tok, Path: "/", MaxAge: int(m.ttl.Seconds()),
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: m.secure,
 	})
 }
 
@@ -102,7 +106,7 @@ func (m *Manager) Destroy(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: m.secure,
 	})
 }
 

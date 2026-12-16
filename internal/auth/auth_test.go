@@ -118,3 +118,22 @@ func TestExpiry(t *testing.T) {
 		t.Fatalf("expired session not purged: %d", n)
 	}
 }
+
+func TestSecureCookieFlag(t *testing.T) {
+	m, _ := newMgr()
+	if c := login(m); c.Secure {
+		t.Fatal("Secure set by default (plain HTTP)")
+	}
+	m.SetSecureCookies(true)
+	c := login(m)
+	if !c.Secure {
+		t.Fatal("login cookie not Secure over HTTPS")
+	}
+	r := httptest.NewRequest("POST", "/logout", nil)
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	m.Destroy(w, r)
+	if cc := w.Result().Cookies(); len(cc) != 1 || !cc[0].Secure || cc[0].MaxAge >= 0 {
+		t.Fatalf("logout cookie %+v", cc)
+	}
+}
