@@ -1,6 +1,7 @@
 # Local test stack: dashboards app + fake RouterOS REST server.
 #
 #   docker compose up --build            # app on http://127.0.0.1:8080 (login admin / admin)
+#   DASHBOARD_HTTPS=true docker compose up --build   # same on https://127.0.0.1:8080 (self-signed)
 #   docker compose down                  # stop (add -v to also drop the data volume)
 #
 # Against the real router instead of the fake one (no credentials are stored here;
@@ -47,6 +48,7 @@ services:
       ROUTER_PASSWORD: ${ROUTER_PASSWORD:-${FAKE_ROUTER_PASSWORD:-admin}}
       POLL_INTERVAL: ${POLL_INTERVAL:-5s}
       PERSIST_INTERVAL: ${PERSIST_INTERVAL:-30m}
+      DASHBOARD_HTTPS: ${DASHBOARD_HTTPS:-false}
       TZ: ${TZ:-Europe/Warsaw}
     volumes:
       - ${DASHBOARD_DATA_PATH:-dashboards-data}:/data

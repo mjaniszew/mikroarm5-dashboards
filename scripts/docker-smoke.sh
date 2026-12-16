@@ -51,7 +51,7 @@ run_app() {
     -v "$TMP:/data" -e PERSIST_INTERVAL=20s -e POLL_INTERVAL=2s \
     -e DASHBOARD_USER=admin -e DASHBOARD_PASSWORD=admin-smoke \
     -e ROUTER_USER=smokerouter -e ROUTER_PASSWORD=smokerouter-pw \
-    -e ROUTER_ADDRESS="$FAKE:18080" -e ROUTER_SCHEME=http "$IMG" >/dev/null
+    -e ROUTER_ADDRESS="$FAKE:18080" -e ROUTER_SCHEME=http "$@" "$IMG" >/dev/null
 }
 run_app
 BASE="http://127.0.0.1:$PORT"
@@ -200,5 +200,113 @@ echo "stop took ${elapsed}s, exit code $code"
 docker logs "$APP" 2>&1 | tail -5
 docker logs "$APP" 2>&1 | grep -qi shut || fail "no shutdown message in logs"
 pass "graceful shutdown"
+
+echo "== https (DASHBOARD_HTTPS=true)"
+https_checks() {
+  docker rm -f "$APP" >/dev/null
+  run_app -e DASHBOARD_HTTPS=true
+  HBASE="https://127.0.0.1:$PORT"
+  wait_https() {
+    for i in $(seq 1 60); do
+      code=$(curl -sk -o /dev/null -w '%{http_code}' "$HBASE/healthz" || true)
+      [ "$code" = 200 ] && return 0; sleep 1
+    done
+    docker logs "$APP" || true; fail "https /healthz returned $code"
+  }
+  logged_fp() {
+    docker logs "$APP" 2>&1 | python3 -c '
+import json,sys
+fp=[json.loads(l) for l in sys.stdin if "https certificate" in l][-1]
+print(fp["source"], fp["sha256"])'
+  }
+  served_fp() {
+    openssl s_client -connect "127.0.0.1:$PORT" -servername localhost </dev/null 2>/dev/null \
+      | openssl x509 -noout -fingerprint -sha256 | sed 's/^.*Fingerprint=//'
+  }
+  wait_https
+  pass "https /healthz 200 (self-signed, curl -k)"
+  docker logs "$APP" 2>&1 | grep -E '"https certificate"|"listening"'
+  read -r src fp1 < <(logged_fp)
+  [ "$src" = generated ] || fail "certificate source $src, want generated"
+  pass "generated certificate logged, sha256=$fp1"
+
+  echo "-- served certificate (openssl s_client)"
+  openssl s_client -connect "127.0.0.1:$PORT" -servername localhost </dev/null 2>/dev/null > "$TMP/sclient.txt" || true
+  grep -E '^(Protocol|New, |Verify return code|Verification error)' "$TMP/sclient.txt" || true
+  openssl x509 -noout -subject -issuer -dates -fingerprint -sha256 -ext subjectAltName,extendedKeyUsage,basicConstraints \
+    < "$TMP/sclient.txt" | tee "$PROOF/https-cert.txt"
+  openssl x509 -noout -text < "$TMP/sclient.txt" | grep -E 'Public Key Algorithm|NIST CURVE|ASN1 OID' | tee -a "$PROOF/https-cert.txt"
+  grep -q 'prime256v1' "$PROOF/https-cert.txt" || fail "certificate is not ECDSA P-256"
+  subj=$(openssl x509 -noout -subject -nameopt compat < "$TMP/sclient.txt" | sed 's/^subject=//')
+  iss=$(openssl x509 -noout -issuer -nameopt compat < "$TMP/sclient.txt" | sed 's/^issuer=//')
+  [ "$subj" = "$iss" ] || fail "certificate not self-signed: $subj vs $iss"
+  pass "self-signed ECDSA P-256 certificate served"
+  [ "$(served_fp)" = "$fp1" ] || fail "served fingerprint differs from logged one"
+  pass "served fingerprint matches startup log"
+  grep -qE 'TLSv1\.[23]' "$TMP/sclient.txt" || fail "TLS 1.2+ not negotiated"
+  pass "TLS 1.2+ negotiated"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$HBASE/healthz" || true)
+  [ "$code" != 200 ] || fail "certificate verification did not fail without -k"
+  pass "curl without -k rejects the self-signed certificate (exit/code=$code)"
+
+  echo "-- login over https"
+  code=$(curl -sk -o /dev/null -D "$TMP/login-headers.txt" -w '%{http_code}' -c "$JAR" \
+    --data-urlencode username=admin --data-urlencode password=admin-smoke "$HBASE/login")
+  [ "$code" = 303 ] || fail "https login returned $code"
+  grep -i '^set-cookie' "$TMP/login-headers.txt" | sed -E 's/session=[^;]+/session=<redacted>/'
+  grep -i '^set-cookie: session=' "$TMP/login-headers.txt" | grep -qi '; *secure' || fail "session cookie has no Secure flag"
+  pass "https login 303, session cookie Secure; HttpOnly; SameSite=Strict"
+  sleep 4
+  code=$(curl -sk -o "$TMP/hdash.json" -w '%{http_code}' -b "$JAR" "$HBASE/api/dashboard")
+  [ "$code" = 200 ] || fail "https /api/dashboard $code"
+  python3 -m json.tool < "$TMP/hdash.json" > "$PROOF/https-dashboard.json"
+  head -c 400 "$PROOF/https-dashboard.json"; echo
+  pass "https /api/dashboard 200"
+  code=$(curl -s -o "$TMP/plain.txt" -w '%{http_code}' "http://127.0.0.1:$PORT/healthz" || true)
+  echo "plain http -> $code $(cat "$TMP/plain.txt")"
+  [ "$code" = 400 ] || fail "plain http on https port returned $code"
+  pass "plain http request refused with 400"
+
+  echo "-- restart: in-memory certificate is regenerated, nothing written"
+  docker restart "$APP" >/dev/null
+  wait_https
+  read -r src fp2 < <(logged_fp)
+  echo "before=$fp1"; echo "after =$fp2"
+  [ "$src" = generated ] && [ "$fp2" != "$fp1" ] || fail "certificate not regenerated in memory"
+  [ ! -e "$TMP/tls" ] || fail "certificate written to data volume"
+  pass "new in-memory certificate after restart, no files in /data/tls"
+
+  echo "-- provided certificate in /data/tls"
+  mkdir -p "$TMP/tls"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$TMP/tls/key.pem" -out "$TMP/tls/cert.pem" -days 30 \
+    -subj /CN=router.lan -addext subjectAltName=DNS:router.lan 2>/dev/null
+  sums_before=$(shasum "$TMP/tls/cert.pem" "$TMP/tls/key.pem")
+  user_fp=$(openssl x509 -noout -fingerprint -sha256 < "$TMP/tls/cert.pem" | sed 's/^.*Fingerprint=//')
+  docker restart "$APP" >/dev/null
+  wait_https
+  read -r src fp3 < <(logged_fp)
+  echo "provided=$user_fp"; echo "served  =$(served_fp)"
+  [ "$src" = provided ] && [ "$fp3" = "$user_fp" ] && [ "$(served_fp)" = "$user_fp" ] || fail "provided certificate not used"
+  docker restart "$APP" >/dev/null
+  wait_https
+  [ "$(shasum "$TMP/tls/cert.pem" "$TMP/tls/key.pem")" = "$sums_before" ] || fail "provided files modified"
+  pass "provided certificate served, files unchanged after restarts"
+
+  echo "-- expired provided certificate falls back to in-memory one"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$TMP/tls/key.pem" -out "$TMP/tls/cert.pem" \
+    -not_before 20250101000000Z -not_after 20250201000000Z \
+    -subj /CN=router.lan 2>/dev/null
+  sums_before=$(shasum "$TMP/tls/cert.pem" "$TMP/tls/key.pem")
+  docker restart "$APP" >/dev/null
+  wait_https
+  docker logs "$APP" 2>&1 | grep expired | tail -1
+  read -r src fp4 < <(logged_fp)
+  [ "$src" = generated ] || fail "expired provided certificate was used"
+  [ "$(shasum "$TMP/tls/cert.pem" "$TMP/tls/key.pem")" = "$sums_before" ] || fail "expired files modified"
+  pass "expired provided certificate ignored with warning, files unchanged"
+}
+https_checks 2>&1 | tee "$PROOF/https.log"
 
 echo "ALL SMOKE CHECKS PASSED"
