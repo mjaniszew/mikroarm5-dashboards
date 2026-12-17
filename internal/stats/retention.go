@@ -48,6 +48,8 @@ func (s *State) EnforceRetention(now time.Time) int {
 		for _, it := range th.Ifaces { // never nil: Import sanitizes, Add creates
 			n += pruneCount(&it.Daily.Points, u-it.Daily.Window)
 			n += pruneCount(&it.Monthly.Points, u-it.Monthly.Window)
+			n += pruneCount(&it.DailyPeak.Points, u-it.DailyPeak.Window)
+			n += pruneCount(&it.MonthlyPeak.Points, u-it.MonthlyPeak.Window)
 		}
 		before := len(th.Ifaces)
 		th.expire(now)

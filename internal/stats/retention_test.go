@@ -73,6 +73,14 @@ func trafficPoints(step int64, offsets ...time.Duration) []TrafficPoint {
 	return out
 }
 
+func peakPoints(step int64, offsets ...time.Duration) []PeakPoint {
+	var out []PeakPoint
+	for _, d := range offsets {
+		out = append(out, PeakPoint{T: aligned(d, step), In: 1, Out: 1})
+	}
+	return out
+}
+
 func pointTimes[P bucketed](pts []P) []int64 {
 	out := []int64{}
 	for _, p := range pts {
@@ -93,6 +101,10 @@ func TestRetentionGraphSeries(t *testing.T) {
 	a.Monthly.Points = trafficPoints(monthlyStep, graphOffsets...)
 	b.Daily.Points = trafficPoints(dailyStep, -40*oneDay)
 	b.Monthly.Points = trafficPoints(monthlyStep, -40*oneDay)
+	a.DailyPeak.Points = peakPoints(dailyStep, graphOffsets...)
+	a.MonthlyPeak.Points = peakPoints(monthlyStep, graphOffsets...)
+	b.DailyPeak.Points = peakPoints(dailyStep, -40*oneDay)
+	b.MonthlyPeak.Points = peakPoints(monthlyStep, -40*oneDay)
 	th.Ifaces["a"], th.Ifaces["b"] = a, b
 
 	// Set the state directly: data piled up in memory (router unreachable)
@@ -101,10 +113,11 @@ func TestRetentionGraphSeries(t *testing.T) {
 	st.p.ResourceHistory, st.p.TrafficHistory = h, th
 	n := st.EnforceRetention(retentionNow)
 
-	// Resource: daily 2, weekly 2, monthly 1. Traffic a: daily 2, monthly 1;
-	// b: daily 1, monthly 1, plus the iface itself.
-	if n != 11 {
-		t.Errorf("removed = %d, want 11", n)
+	// Resource: daily 2, weekly 2, monthly 1. Traffic a: daily 2, monthly 1,
+	// daily peak 2, monthly peak 1; b: one point in each of its 4 series,
+	// plus the iface itself.
+	if n != 16 {
+		t.Errorf("removed = %d, want 16", n)
 	}
 	p := st.Export()
 	rh := p.ResourceHistory
@@ -130,6 +143,12 @@ func TestRetentionGraphSeries(t *testing.T) {
 	}
 	if got := pointTimes(tr.Ifaces["a"].Monthly.Points); !reflect.DeepEqual(got, wantMonthly) {
 		t.Errorf("a monthly = %v, want %v", got, wantMonthly)
+	}
+	if got, want := pointTimes(tr.Ifaces["a"].DailyPeak.Points), []int64{aligned(-time.Hour, dailyStep)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a daily peak = %v, want %v", got, want)
+	}
+	if got := pointTimes(tr.Ifaces["a"].MonthlyPeak.Points); !reflect.DeepEqual(got, wantMonthly) {
+		t.Errorf("a monthly peak = %v, want %v", got, wantMonthly)
 	}
 
 	// Boundary: a bucket starting exactly at now-Window is dropped, the next

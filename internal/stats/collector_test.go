@@ -993,6 +993,13 @@ func TestCollectorRecordsGraphedTraffic(t *testing.T) {
 	if p := th.Ifaces["wan"].Daily.Points; len(p) != 1 || p[0].Rx != 5000 || p[0].Tx != 2500 || p[0].Ms != 5000 {
 		t.Fatalf("%+v", p)
 	}
+	w := th.Ifaces["wan"] // peaks in bit/s: 5000 B * 8 / 5 s
+	if p := w.DailyPeak.Points; len(p) != 1 || p[0].In != 8000 || p[0].Out != 4000 {
+		t.Fatalf("daily peak %+v", p)
+	}
+	if p := w.MonthlyPeak.Points; len(p) != 1 || p[0].In != 8000 || p[0].Out != 4000 {
+		t.Fatalf("monthly peak %+v", p)
+	}
 }
 
 func TestCollectorTrafficFallback(t *testing.T) {
@@ -1597,7 +1604,7 @@ func TestTickKeepsHistoryWhileClockUnset(t *testing.T) {
 		e.tick(t, 5*time.Second)
 	}
 	before := e.st.Export()
-	if len(before.ResourceHistory.Daily.Points) == 0 || len(before.TrafficHistory.Ifaces["ether1"].Daily.Points) == 0 {
+	if it := before.TrafficHistory.Ifaces["ether1"]; len(before.ResourceHistory.Daily.Points) == 0 || len(it.Daily.Points) == 0 || len(it.DailyPeak.Points) == 0 || it.Open == nil {
 		t.Fatalf("no history recorded: %+v", before)
 	}
 	real := e.now
