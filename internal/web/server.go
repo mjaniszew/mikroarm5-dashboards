@@ -97,10 +97,30 @@ func newUsage(free, total uint64) usage {
 }
 
 type wanJSON struct {
-	RxBps      float64  `json:"rxBps"`
-	TxBps      float64  `json:"txBps"`
-	Interfaces []string `json:"interfaces"`
-	Unknown    []string `json:"unknown"`
+	RxBps      float64         `json:"rxBps"`
+	TxBps      float64         `json:"txBps"`
+	Interfaces []string        `json:"interfaces"`
+	Unknown    []string        `json:"unknown"`
+	Status     []wanStatusJSON `json:"status"`
+}
+
+type wanStatusJSON struct {
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Reason   string `json:"reason"`
+	Since    string `json:"since"`
+	ForSec   int64  `json:"forSec"`
+	LastDown string `json:"lastDown"`
+	LastUp   string `json:"lastUp"`
+	Outages  int    `json:"outages"`
+}
+
+// rfc3339 formats t, or returns "" for the zero time.
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.RFC3339)
 }
 
 type clientCountJSON struct {
@@ -134,7 +154,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func buildDashboard(sn stats.Snapshot) dashboardJSON {
+// buildDashboard converts a snapshot; now is the request time, so WAN
+// status durations keep growing between polls.
+func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 	d := dashboardJSON{
 		Identity: sn.Identity, Board: sn.Resource.Board, Version: sn.Resource.Version,
 		Uptime: sn.Resource.Uptime.Round(time.Second).String(),
@@ -144,9 +166,7 @@ func buildDashboard(sn stats.Snapshot) dashboardJSON {
 		TemperatureC: sn.TemperatureC, TotalRxBps: sn.TotalRxBps, TotalTxBps: sn.TotalTxBps,
 		Stale: sn.Stale, LastError: sn.LastError,
 	}
-	if !sn.UpdatedAt.IsZero() {
-		d.UpdatedAt = sn.UpdatedAt.Format(time.RFC3339)
-	}
+	d.UpdatedAt = rfc3339(sn.UpdatedAt)
 	for _, c := range sn.Clients {
 		if c.Wireless {
 			d.Clients.Wireless++
@@ -156,14 +176,23 @@ func buildDashboard(sn stats.Snapshot) dashboardJSON {
 	}
 	if sn.WAN != nil {
 		d.WAN = &wanJSON{RxBps: sn.WAN.RxBps, TxBps: sn.WAN.TxBps,
-			Interfaces: nonNil(sn.WAN.Interfaces), Unknown: nonNil(sn.WAN.Unknown)}
+			Interfaces: nonNil(sn.WAN.Interfaces), Unknown: nonNil(sn.WAN.Unknown),
+			Status: make([]wanStatusJSON, 0, len(sn.WAN.Status))}
+		for _, v := range sn.WAN.Status {
+			var sec int64
+			if !v.Since.IsZero() {
+				sec = max(int64(now.Sub(v.Since)/time.Second), 0)
+			}
+			d.WAN.Status = append(d.WAN.Status, wanStatusJSON{Name: v.Name, State: v.State, Reason: v.Reason,
+				Since: rfc3339(v.Since), ForSec: sec, LastDown: rfc3339(v.LastDown), LastUp: rfc3339(v.LastUp), Outages: v.Outages})
+		}
 	}
 	return d
 }
 
 func (s *server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, buildDashboard(s.st.Snapshot()))
+	writeJSON(w, 200, buildDashboard(s.st.Snapshot(), s.now()))
 }
 
 type historyJSON struct {

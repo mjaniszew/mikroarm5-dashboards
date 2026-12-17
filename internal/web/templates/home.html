@@ -28,6 +28,12 @@
 </div>
 </div>
 </section>
+<section class="row" id="wan-status"{{if not .HasWAN}} hidden{{end}}>
+<div class="card wan-card">
+<div class="card-head"><h2>WAN status</h2></div>
+<div class="wan-grid" id="wan-list"></div>
+</div>
+</section>
 <section class="row">
 <div class="card system" id="hardware">
 <div class="card-head"><h2>System</h2><span class="spacer"></span><h2>Uptime: <span class="mono hl" id="uptime">-</span></h2></div>

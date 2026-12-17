@@ -322,6 +322,42 @@
     });
   }
 
+  function fmtDur(sec) {
+    var u = [[86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']], i = 0;
+    sec = Math.max(0, Math.floor(sec || 0));
+    while (i < 3 && sec < u[i][0]) { i++; }
+    var a = Math.floor(sec / u[i][0]), s = a + u[i][1];
+    return i < 3 ? s + ' ' + Math.floor(sec % u[i][0] / u[i + 1][0]) + u[i + 1][1] : s;
+  }
+  function fmtDate(s) {
+    if (!s) { return ''; }
+    var d = new Date(s);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function renderWANStatus(list) {
+    var box = $('wan-list');
+    if (!box) { return; }
+    box.textContent = '';
+    list.forEach(function (w) {
+      var it = el('div', 'wan-item'), h = el('div', 'wan-head');
+      var on = w.state === 'online', off = w.state === 'offline';
+      h.appendChild(el('b', 'mono', w.name));
+      h.appendChild(el('span', 'chip ' + (on ? 'ok' : off ? 'bad' : 'off'), on ? 'Online' : off ? 'Offline' : 'Unknown'));
+      it.appendChild(h);
+      var rows = on ? [['Uptime', fmtDur(w.forSec)], ['Last down', fmtDate(w.lastDown) || 'never'], ['Outages', w.outages]] :
+        off ? [['Reason', w.reason], ['Downtime', fmtDur(w.forSec)], ['Last up', fmtDate(w.lastUp) || 'unknown'], ['Outages', w.outages]] : [];
+      if (!on && !off) { it.appendChild(el('p', 'wan-row muted', 'Not found on router')); }
+      rows.forEach(function (r) {
+        var p = el('p', 'wan-row');
+        p.appendChild(el('small', '', r[0]));
+        p.appendChild(el('span', 'mono', String(r[1])));
+        it.appendChild(p);
+      });
+      box.appendChild(it);
+    });
+  }
+
   function renderDashboard(d) {
     renderPill(d);
     setText('cpu', d.cpu + '%');
@@ -349,7 +385,7 @@
     buf.push({ t: new Date(), total: d.totalRxBps, totalTx: d.totalTxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
     if (buf.length > POINTS) { buf.shift(); }
     var on = !!d.wan;
-    ['wan-section', 'wan-legend', 'wan-legend-tx', 'wan-chip'].forEach(function (id) { var e = $(id); if (e) { e.hidden = !on; } });
+    ['wan-section', 'wan-status', 'wan-legend', 'wan-legend-tx', 'wan-chip'].forEach(function (id) { var e = $(id); if (e) { e.hidden = !on; } });
     if (on) {
       setText('wan-rx', fmtBps(d.wan.rxBps));
       setText('wan-tx', fmtBps(d.wan.txBps));
@@ -357,6 +393,7 @@
       if (d.wan.unknown.length) { txt += ' (unknown: ' + d.wan.unknown.join(', ') + ')'; }
       setText('wan', txt);
       setBars(d);
+      renderWANStatus(d.wan.status || []);
     }
     if (d.clients) {
       setText('clients-wired', String(d.clients.wired));

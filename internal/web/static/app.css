@@ -54,6 +54,13 @@ body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 .chip .dot { width: 6px; height: 6px; }
 .chip.ok { color: var(--green); background: rgba(52,211,153,.1); border-color: rgba(52,211,153,.28); }
 .chip.off { color: var(--dim); }
+.chip.bad { color: var(--red); background: rgba(248,113,113,.1); border-color: rgba(248,113,113,.28); }
+.wan-card { flex: 1; }
+.wan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.wan-item { background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.wan-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.wan-row { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 0; font-size: 13px; }
+.wan-row small { color: var(--muted); }
 .banner { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.35); color: var(--amber); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
 
 /* Traffic */

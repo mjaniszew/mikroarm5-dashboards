@@ -284,11 +284,52 @@ func TestDashboardWAN(t *testing.T) {
 	if !ok {
 		t.Fatalf("wan: %v", m["wan"])
 	}
-	if got := strings.Join(keys(wan), ","); got != "interfaces,rxBps,txBps,unknown" {
+	if got := strings.Join(keys(wan), ","); got != "interfaces,rxBps,status,txBps,unknown" {
 		t.Fatalf("wan keys %s", got)
 	}
 	if len(wan["interfaces"].([]any)) != 1 || len(wan["unknown"].([]any)) != 1 {
 		t.Fatalf("%v", wan)
+	}
+}
+
+func TestDashboardWANStatus(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
+	if m := decode(t, w).(map[string]any); m["wan"] != nil {
+		t.Fatalf("wan without list: %v", m["wan"])
+	}
+	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1, nope")})
+	e.tick()
+	e.tick()
+	e.clk = e.clk.Add(95 * time.Second) // request later than the last poll
+	w = e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
+	wan := decode(t, w).(map[string]any)["wan"].(map[string]any)
+	list, ok := wan["status"].([]any)
+	if !ok || len(list) != 2 {
+		t.Fatalf("status: %v", wan["status"])
+	}
+	for i, want := range []struct{ name, state string }{{"wan_eth1", "online"}, {"nope", "unknown"}} {
+		st := list[i].(map[string]any)
+		if got := strings.Join(keys(st), ","); got != "forSec,lastDown,lastUp,name,outages,reason,since,state" {
+			t.Fatalf("status keys %s", got)
+		}
+		if st["name"] != want.name || st["state"] != want.state {
+			t.Fatalf("status[%d] = %v", i, st)
+		}
+		if f, _ := st["forSec"].(float64); f < 0 {
+			t.Fatalf("forSec %v", st["forSec"])
+		}
+	}
+	on := list[0].(map[string]any)
+	if _, err := time.Parse(time.RFC3339, on["since"].(string)); err != nil {
+		t.Fatalf("since %q: %v", on["since"], err)
+	}
+	if f := on["forSec"].(float64); f < 95 {
+		t.Fatalf("forSec %v should count to request time", f)
+	}
+	if on["lastDown"] != "" || on["outages"].(float64) != 0 {
+		t.Fatalf("%v", on)
 	}
 }
 
@@ -609,12 +650,18 @@ func TestHomeWANSectionHidden(t *testing.T) {
 	if !strings.Contains(body, `id="wan-section" hidden`) {
 		t.Fatal("wan section should be hidden")
 	}
+	if !strings.Contains(body, `id="wan-status" hidden`) {
+		t.Fatal("wan status should be hidden")
+	}
 	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1")})
 	col := stats.NewCollector(&stubClient{step: 100}, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, nil, nil)
 	col.Tick(context.Background())
 	body = e.do(httptest.NewRequest("GET", "/", nil), c).Body.String()
 	if strings.Contains(body, `id="wan-section" hidden`) || !strings.Contains(body, `id="wan-section"`) {
 		t.Fatal("wan section should be visible")
+	}
+	if strings.Contains(body, `id="wan-status" hidden`) || !strings.Contains(body, `id="wan-status"`) {
+		t.Fatal("wan status should be visible")
 	}
 }
 
@@ -716,13 +763,13 @@ func TestStatic(t *testing.T) {
 func TestAppJSHasSystemRenderer(t *testing.T) {
 	e := newEnv(t)
 	body := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
-	for _, want := range []string{"'/api/system/history'", "renderSystem", "drawHistory"} {
+	for _, want := range []string{"'/api/system/history'", "renderSystem", "drawHistory", "renderWANStatus", "fmtDur"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("app.js missing %s", want)
 		}
 	}
 	css := e.do(httptest.NewRequest("GET", "/static/app.css", nil), nil).Body.String()
-	for _, want := range []string{".hist-grid", ".hist-chart"} {
+	for _, want := range []string{".hist-grid", ".hist-chart", ".wan-grid", ".wan-item", ".chip.bad"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("app.css missing %s", want)
 		}
