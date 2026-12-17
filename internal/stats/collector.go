@@ -225,7 +225,13 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	today := now.Format(dayFormat)
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
 	latest := now.AddDate(0, 0, 1).Format(dayFormat) // allows a TZ or day-boundary skew
-	if !clockPlausible(now) {
+	// While the router clock is not set (1970 until NTP syncs) live values
+	// are shown, but nothing is recorded at that time: no history buckets
+	// (a 1970 sample would drop every later bucket as "future"), no day
+	// bytes, ports or WAN times, and CountersAt keeps the last set time.
+	// LastCounters still advance, so those bytes are not counted later.
+	record := clockPlausible(now)
+	if !record {
 		latest = "9999-12-31" // clock not set yet: real days are not future-dated
 	}
 
@@ -238,7 +244,9 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	st.p.ResourceHistory.Add(now, res)
+	if record {
+		st.p.ResourceHistory.Add(now, res)
+	}
 
 	// Network graphs follow RouterOS Graphing rules. A selection loaded from
 	// disk is kept until the rules were read once, so a startup API error does
@@ -248,7 +256,9 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	if !c.selInit {
 		c.selInit, c.keepLoaded = true, len(th.Graphed) > 0
 	}
-	th.expire(now)
+	if record {
+		th.expire(now)
+	}
 	if c.rulesKnown || !c.keepLoaded {
 		names, fallback := graphedNames(c.rules, ifaces)
 		if fallback {
@@ -301,14 +311,14 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 			if rebooted {
 				drx, dtx = in.RxBytes, in.TxBytes
 			}
-			if graphed[in.Name] {
+			if record && graphed[in.Name] {
 				th.Add(now, in.Name, drx, dtx, elapsed) // skips elapsed 0 (first tick) and long gaps
 			}
 			if elapsed > 0 {
 				v.RxBps = float64(drx) * bitsPerB / elapsed
 				v.TxBps = float64(dtx) * bitsPerB / elapsed
 			}
-			if drx > 0 || dtx > 0 {
+			if record && (drx > 0 || dtx > 0) {
 				days := st.p.Daily[in.Name]
 				if days == nil {
 					days = map[string]Bytes{}
@@ -340,9 +350,11 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	if rebooted {
 		rebootAt = now.Add(-res.Uptime)
 	}
-	status := c.wanStatus(now, prevPoll, rebootAt, ifaces, wd, wanOK)
+	status := c.wanStatus(now, prevPoll, rebootAt, ifaces, wd, wanOK, record)
 	st.p.LastUptimeSeconds = int64(res.Uptime / time.Second)
-	st.p.CountersAt = now
+	if record {
+		st.p.CountersAt = now
+	}
 
 	// prune old buckets (history of vanished interfaces is kept until it ages out)
 	pruneDaily(st.p.Daily, cutoff, latest)
@@ -399,7 +411,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		st.snap.Clients, st.snap.ClientsAt = prev.Clients, prev.ClientsAt
 		st.snap.ClientsError = cErr.Error()
 	} else {
-		c.applyClients(now, cutoff, latest, cd, bridges)
+		c.applyClients(now, cutoff, latest, cd, bridges, record)
 	}
 	c.prevTick = now
 	c.prevUptime = res.Uptime
@@ -407,9 +419,11 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 
 // wanStatus advances the persisted WAN tracks of the configured names and
 // returns their views in setting order. Tracks of names no longer configured
-// are dropped. Must be called with st.mu held.
+// are dropped. With record false (router clock not set) the tracks are not
+// advanced; the views still show the current state. Must be called with
+// st.mu held.
 func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []routeros.Interface,
-	wd routeros.WANData, wanOK bool) []WANStatusView {
+	wd routeros.WANData, wanOK, record bool) []WANStatusView {
 	p := &c.st.p
 	names := p.Settings.WANInterfaces
 	configured := make(map[string]bool, len(names))
@@ -460,7 +474,9 @@ func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []router
 		} else {
 			t = trackWAN(prev, obs, now, prevPoll, rebootAt)
 		}
-		p.WANStatus[n] = t
+		if record {
+			p.WANStatus[n] = t
+		}
 		state := WANOffline
 		if t.Online {
 			state = WANOnline

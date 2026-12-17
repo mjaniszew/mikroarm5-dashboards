@@ -274,11 +274,13 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 // clients' daily buckets and stores the client views in the snapshot. The
 // first fetch after start and the first after a router reboot are baseline
 // only. Must be called with c.st.mu held.
-func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd routeros.ClientData, bridges []string) {
+func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd routeros.ClientData, bridges []string, record bool) {
 	st := c.st
 	pruneClientPorts(st.p.ClientPorts, cutoff, latest) // an expired port is not used
 	rows, ports := mergeClients(cd, st.p.Settings.WirelessInterfaces, bridges, st.p.ClientPorts)
-	updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff, latest)
+	if record { // no 1970 days while the router clock is not set
+		updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff, latest)
+	}
 	ipToMAC := make(map[string]string, len(rows))
 	for _, r := range rows {
 		ipToMAC[r.IP] = r.MAC
@@ -287,16 +289,18 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	perMAC, next := attribute(cd.Conns, c.lastConns, baseline, ipToMAC)
 
 	today := now.Format(dayFormat)
-	for mac, b := range perMAC {
-		days := st.p.ClientDaily[mac]
-		if days == nil {
-			days = map[string]Bytes{}
-			st.p.ClientDaily[mac] = days
+	if record { // rates only while the router clock is not set
+		for mac, b := range perMAC {
+			days := st.p.ClientDaily[mac]
+			if days == nil {
+				days = map[string]Bytes{}
+				st.p.ClientDaily[mac] = days
+			}
+			d := days[today]
+			d.Rx += b.Rx
+			d.Tx += b.Tx
+			days[today] = d
 		}
-		d := days[today]
-		d.Rx += b.Rx
-		d.Tx += b.Tx
-		days[today] = d
 	}
 	pruneDaily(st.p.ClientDaily, cutoff, latest)
 	// the caps never evict current clients (rows) or current bridge hosts

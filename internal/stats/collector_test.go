@@ -1581,6 +1581,83 @@ func TestTickKeepsDaysWhileClockUnset(t *testing.T) {
 	}
 }
 
+// Polls while the router clock is not set keep the graph history and write
+// no 1970 day buckets, ports or WAN times; live values are still shown, and
+// once the clock is back the counters continue without double counting.
+func TestTickKeepsHistoryWhileClockUnset(t *testing.T) {
+	e := newEnv(t, ifc("ether1", "ether", 0, 0))
+	e.c.rules = []routeros.GraphingRule{{Interface: "ether1"}}
+	e.st.SetSettings(SettingsInput{WAN: ptr("ether1")})
+	e.c.setClients(clientA(0, 0), nil)
+	var rx uint64
+	for i := 0; i < 4; i++ {
+		rx += 1000
+		e.c.setRx("ether1", rx, rx)
+		e.c.setClients(clientA(rx, rx), nil)
+		e.tick(t, 5*time.Second)
+	}
+	before := e.st.Export()
+	if len(before.ResourceHistory.Daily.Points) == 0 || len(before.TrafficHistory.Ifaces["ether1"].Daily.Points) == 0 {
+		t.Fatalf("no history recorded: %+v", before)
+	}
+	real := e.now
+
+	e.now = unsetClock
+	rx += 500
+	e.c.setRx("ether1", rx, rx)
+	e.c.setClients(clientA(rx, rx), nil)
+	e.tick(t, 0)
+	e.tick(t, 5*time.Second)
+	if s := e.st.Snapshot(); len(s.Interfaces) != 1 || len(s.Clients) != 1 || s.WAN == nil {
+		t.Fatalf("live snapshot missing: %+v", s)
+	}
+	after := e.st.Export()
+	if !reflect.DeepEqual(after.ResourceHistory, before.ResourceHistory) {
+		t.Errorf("ResourceHistory changed:\nbefore %+v\nafter  %+v", before.ResourceHistory, after.ResourceHistory)
+	}
+	if !reflect.DeepEqual(after.TrafficHistory, before.TrafficHistory) {
+		t.Errorf("TrafficHistory changed")
+	}
+	if !reflect.DeepEqual(after.Daily, before.Daily) || !reflect.DeepEqual(after.ClientDaily, before.ClientDaily) {
+		t.Errorf("day buckets changed:\nDaily %v\nClientDaily %v", after.Daily, after.ClientDaily)
+	}
+	if !reflect.DeepEqual(after.ClientPorts, before.ClientPorts) {
+		t.Errorf("ClientPorts changed: %v", after.ClientPorts)
+	}
+	if !reflect.DeepEqual(after.WANStatus, before.WANStatus) || !after.CountersAt.Equal(before.CountersAt) {
+		t.Errorf("WAN/CountersAt changed: %+v %v", after.WANStatus, after.CountersAt)
+	}
+
+	// clock back: the bytes of the unset polls are not counted again
+	e.now = real
+	rx += 2000
+	e.c.setRx("ether1", rx, rx)
+	e.c.setClients(clientA(rx, rx), nil)
+	e.tick(t, 5*time.Second)
+	e.tick(t, 5*time.Second)
+	today := real.Format(dayFormat)
+	p := e.st.Export()
+	if got, want := p.Daily["ether1"][today], (Bytes{Rx: 5000, Tx: 5000}); got != want {
+		t.Errorf("Daily = %v, want %v", got, want)
+	}
+	if got, want := p.ClientDaily["AA:01"][today], (Bytes{Rx: 5000, Tx: 5000}); got != want {
+		t.Errorf("ClientDaily = %v, want %v", got, want)
+	}
+	if !p.CountersAt.Equal(e.now) {
+		t.Errorf("CountersAt = %v, want %v", p.CountersAt, e.now)
+	}
+	if n := len(p.ResourceHistory.Daily.Points); n < len(before.ResourceHistory.Daily.Points) {
+		t.Errorf("resource points %d < %d", n, len(before.ResourceHistory.Daily.Points))
+	}
+	var sum uint64
+	for _, pt := range p.TrafficHistory.Ifaces["ether1"].Daily.Points {
+		sum += pt.Rx
+	}
+	if sum < 3000 {
+		t.Errorf("traffic history rx = %d, want >= 3000 (kept)", sum)
+	}
+}
+
 // CheckRetention with the router clock not set removes nothing, does not
 // persist and does not clean files (their mtimes cannot be compared to now).
 func TestCheckRetentionSkippedWhileClockUnset(t *testing.T) {
