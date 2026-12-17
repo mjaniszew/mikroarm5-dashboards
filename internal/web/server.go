@@ -250,15 +250,17 @@ func (s *server) apiSystemHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 type trafficJSON struct {
-	Daily     stats.TrafficSeriesView `json:"daily"`
-	Monthly   stats.TrafficSeriesView `json:"monthly"`
-	Stale     bool                    `json:"stale"`
-	UpdatedAt string                  `json:"updatedAt"`
+	Daily       stats.TrafficSeriesView `json:"daily"`
+	Monthly     stats.TrafficSeriesView `json:"monthly"`
+	DailyPeak   stats.TrafficSeriesView `json:"dailyPeak"`
+	MonthlyPeak stats.TrafficSeriesView `json:"monthlyPeak"`
+	Stale       bool                    `json:"stale"`
+	UpdatedAt   string                  `json:"updatedAt"`
 }
 
 func (s *server) apiNetworkHistory(w http.ResponseWriter, r *http.Request) {
 	v := s.st.Traffic(s.now())
-	out := trafficJSON{Daily: v.Daily, Monthly: v.Monthly, Stale: v.Stale}
+	out := trafficJSON{Daily: v.Daily, Monthly: v.Monthly, DailyPeak: v.DailyPeak, MonthlyPeak: v.MonthlyPeak, Stale: v.Stale}
 	if !v.UpdatedAt.IsZero() {
 		out.UpdatedAt = v.UpdatedAt.Format(time.RFC3339)
 	}

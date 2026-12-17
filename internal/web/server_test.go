@@ -868,12 +868,12 @@ func TestNetworkHistoryJSON(t *testing.T) {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Cache-Control"))
 	}
 	m := decode(t, w).(map[string]any)
-	if got := strings.Join(keys(m), ","); got != "daily,monthly,stale,updatedAt" {
+	if got := strings.Join(keys(m), ","); got != "daily,dailyPeak,monthly,monthlyPeak,stale,updatedAt" {
 		t.Fatalf("keys %s", got)
 	}
-	for name, step := range map[string]float64{"daily": 300, "monthly": 7200} {
+	for name, sw := range map[string][2]float64{"daily": {300, 86400}, "monthly": {7200, 2592000}, "dailyPeak": {300, 86400}, "monthlyPeak": {7200, 2592000}} {
 		g := m[name].(map[string]any)
-		if got := strings.Join(keys(g), ","); got != "series,step,window" || g["step"].(float64) != step {
+		if got := strings.Join(keys(g), ","); got != "series,step,window" || g["step"].(float64) != sw[0] || g["window"].(float64) != sw[1] {
 			t.Fatalf("%s: %v", name, g)
 		}
 		series := g["series"].([]any)
@@ -891,7 +891,7 @@ func TestNetworkHistoryJSON(t *testing.T) {
 		}
 		p := pts[0].(map[string]any)
 		if strings.Join(keys(p), ",") != "in,out,t" || p["in"].(float64) != 800000 || p["out"].(float64) != 400000 {
-			t.Fatalf("%s point %v", name, p) // 1 MB / 10 s = 800 kbps IN, half OUT
+			t.Fatalf("%s point %v", name, p) // 1 MB / 10 s = 800 kbps IN, half OUT (one sample: peak = average)
 		}
 	}
 }
@@ -901,14 +901,24 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/network", nil), c).Body.String()
 	for _, want := range []string{`id="net-daily"`, `id="net-monthly"`, `id="net-daily-tg"`, `id="net-monthly-tg"`,
-		`role="group" aria-label="Interfaces shown in the 24 hours graph"`, `role="group" aria-label="Interfaces shown in the 30 days graph"`,
-		"Traffic · last 24 hours", "Traffic · last 30 days", "Collecting data…", `id="ifaces"`} {
+		`id="net-dailyPeak"`, `id="net-monthlyPeak"`, `id="net-dailyPeak-tg"`, `id="net-monthlyPeak-tg"`,
+		`role="group" aria-label="Interfaces shown in the 24 hours average graph"`, `role="group" aria-label="Interfaces shown in the 30 days average graph"`,
+		`role="group" aria-label="Interfaces shown in the 24 hours peak graph"`, `role="group" aria-label="Interfaces shown in the 30 days peak graph"`,
+		"Traffic (5 min average) · last 24 hours", "Traffic (2 h average) · last 30 days",
+		"Peak traffic (95th percentile) · last 24 hours", "Peak traffic (top 5 min in 2 h) · last 30 days",
+		"Collecting data…", `id="ifaces"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("network page missing %q", want)
 		}
 	}
-	if strings.Index(body, `id="net-monthly"`) > strings.Index(body, `id="ifaces"`) {
-		t.Error("graphs must be above the interfaces table")
+	// order: 24 h average, 24 h peak, 30 d average, 30 d peak, then the table
+	prev := -1
+	for _, id := range []string{`id="net-daily"`, `id="net-dailyPeak"`, `id="net-monthly"`, `id="net-monthlyPeak"`, `id="ifaces"`} {
+		i := strings.Index(body, id)
+		if i < prev {
+			t.Errorf("%s out of order", id)
+		}
+		prev = i
 	}
 }
 
@@ -918,15 +928,15 @@ func TestNetworkHistoryEmptySeriesNotNull(t *testing.T) {
 	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll)
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c).Body.String()
-	if n := strings.Count(body, `"series":[]`); n != 2 {
-		t.Fatalf(`want "series":[] for daily and monthly, got %d in %s`, n, body)
+	if n := strings.Count(body, `"series":[]`); n != 4 {
+		t.Fatalf(`want "series":[] for all 4 graphs, got %d in %s`, n, body)
 	}
 }
 
 func TestAppJSHasNetworkRenderer(t *testing.T) {
 	e := newEnv(t)
 	js := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
-	for _, want := range []string{"'/api/network/history'", "renderNetHistory", "aria-pressed", "network: renderNetHistory"} {
+	for _, want := range []string{"'/api/network/history'", "renderNetHistory", "aria-pressed", "network: renderNetHistory", "'dailyPeak'", "'monthlyPeak'"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js missing %s", want)
 		}

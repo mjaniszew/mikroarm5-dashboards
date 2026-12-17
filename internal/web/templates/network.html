@@ -1,11 +1,19 @@
 {{define "content"}}
 <div class="card traffic">
-<div class="card-head"><h2>Traffic · last 24 hours</h2><span class="spacer"></span><span class="toggles" id="net-daily-tg" role="group" aria-label="Interfaces shown in the 24 hours graph"></span></div>
+<div class="card-head"><h2>Traffic (5 min average) · last 24 hours</h2><span class="spacer"></span><span class="toggles" id="net-daily-tg" role="group" aria-label="Interfaces shown in the 24 hours average graph"></span></div>
 <div class="chart" id="net-daily"><p class="empty">Collecting data…</p></div>
 </div>
 <div class="card traffic">
-<div class="card-head"><h2>Traffic · last 30 days</h2><span class="spacer"></span><span class="toggles" id="net-monthly-tg" role="group" aria-label="Interfaces shown in the 30 days graph"></span></div>
+<div class="card-head"><h2>Peak traffic (95th percentile) · last 24 hours</h2><span class="spacer"></span><span class="toggles" id="net-dailyPeak-tg" role="group" aria-label="Interfaces shown in the 24 hours peak graph"></span></div>
+<div class="chart" id="net-dailyPeak"><p class="empty">Collecting data…</p></div>
+</div>
+<div class="card traffic">
+<div class="card-head"><h2>Traffic (2 h average) · last 30 days</h2><span class="spacer"></span><span class="toggles" id="net-monthly-tg" role="group" aria-label="Interfaces shown in the 30 days average graph"></span></div>
 <div class="chart" id="net-monthly"><p class="empty">Collecting data…</p></div>
+</div>
+<div class="card traffic">
+<div class="card-head"><h2>Peak traffic (top 5 min in 2 h) · last 30 days</h2><span class="spacer"></span><span class="toggles" id="net-monthlyPeak-tg" role="group" aria-label="Interfaces shown in the 30 days peak graph"></span></div>
+<div class="chart" id="net-monthlyPeak"><p class="empty">Collecting data…</p></div>
 </div>
 <div class="card">
 <div class="card-head"><h2>Interfaces</h2><span class="spacer"></span><span class="muted mono" id="iface-count"></span></div>

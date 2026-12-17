@@ -284,12 +284,12 @@
 
   // ---- network history ----
   var NET_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fb923c', '#fbbf24', '#f87171', '#94a3b8'];
-  var lastNet, netOff = { daily: {}, monthly: {} }; // per graph: name -> hidden
+  var NET_GRAPHS = ['daily', 'dailyPeak', 'monthly', 'monthlyPeak'], lastNet, netOff = {}; // per graph: name -> hidden
   function renderNetHistory(d) {
     d = lastNet = d || lastNet;
     if (!d) { return; }
-    ['daily', 'monthly'].forEach(function (per) {
-      var se = d[per], off = netOff[per], tg = $('net-' + per + '-tg'), lines = [], max = 0, any = false;
+    NET_GRAPHS.forEach(function (per) {
+      var se = d[per], off = netOff[per] = netOff[per] || {}, tg = $('net-' + per + '-tg'), lines = [], max = 0, any = false;
       var key = se.series.map(function (sr) { return sr.name; }).join();
       if (tg.k !== key) { // rebuild buttons only when the interface list changes (keeps focus)
         tg.k = key;
