@@ -112,7 +112,7 @@ type WANTrack struct {
 	Since     time.Time `json:"since"`             // start of current state
 	LastDown  time.Time `json:"lastDown,omitzero"` // start of most recent outage
 	LastUp    time.Time `json:"lastUp,omitzero"`   // last moment seen online: router link-down time, else the last poll that saw it up
-	Outages   int       `json:"outages"`           // cumulative count since tracking started
+	Outages   int       `json:"outages"`           // outages since tracking started; reset when no outage in the last 30 days
 	LinkDowns uint64    `json:"linkDowns"`         // router link-downs counter at last poll
 }
 

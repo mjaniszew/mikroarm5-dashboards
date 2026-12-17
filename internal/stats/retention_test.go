@@ -184,3 +184,52 @@ func TestRetentionNoopReturnsZero(t *testing.T) {
 		t.Errorf("state changed:\nbefore %+v\nafter  %+v", before, after)
 	}
 }
+
+func TestRetentionWAN(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return retentionNow.Add(-d) }
+	cases := []struct {
+		name    string
+		in      WANTrack
+		want    WANTrack
+		changed bool
+	}{
+		{"online, old outage",
+			WANTrack{Online: true, Since: ago(oneDay), LastDown: ago(40 * oneDay), LastUp: ago(time.Minute), Outages: 5, LinkDowns: 7},
+			WANTrack{Online: true, Since: ago(oneDay), LastUp: ago(time.Minute), Outages: 0, LinkDowns: 7},
+			true},
+		{"online, recent outage",
+			WANTrack{Online: true, Since: ago(oneDay), LastDown: ago(10 * oneDay), LastUp: ago(time.Minute), Outages: 5},
+			WANTrack{Online: true, Since: ago(oneDay), LastDown: ago(10 * oneDay), LastUp: ago(time.Minute), Outages: 5},
+			false},
+		{"offline for 40 days",
+			WANTrack{Reason: ReasonLinkDown, Since: ago(40 * oneDay), LastDown: ago(40 * oneDay), LastUp: ago(40 * oneDay), Outages: 3, LinkDowns: 2},
+			WANTrack{Reason: ReasonLinkDown, Since: ago(40 * oneDay), LastDown: ago(40 * oneDay), Outages: 1, LinkDowns: 2},
+			true},
+		{"offline for 2 days",
+			WANTrack{Reason: ReasonGateway, Since: ago(2 * oneDay), LastDown: ago(2 * oneDay), LastUp: ago(2 * oneDay), Outages: 3},
+			WANTrack{Reason: ReasonGateway, Since: ago(2 * oneDay), LastDown: ago(2 * oneDay), LastUp: ago(2 * oneDay), Outages: 3},
+			false},
+		{"online, never down",
+			WANTrack{Online: true, Since: ago(50 * oneDay), LastUp: ago(time.Minute)},
+			WANTrack{Online: true, Since: ago(50 * oneDay), LastUp: ago(time.Minute)},
+			false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			imp := emptyPersisted()
+			imp.WANStatus["wan"] = c.in
+			st := NewState()
+			st.Import(imp)
+			want := 0
+			if c.changed {
+				want = 1
+			}
+			if n := st.EnforceRetention(retentionNow); n != want {
+				t.Errorf("removed = %d, want %d", n, want)
+			}
+			if got := st.Export().WANStatus["wan"]; got != c.want {
+				t.Errorf("got  %+v\nwant %+v", got, c.want)
+			}
+		})
+	}
+}

@@ -5,8 +5,9 @@ import "time"
 // EnforceRetention deletes history older than the retention period measured
 // against now, independent of polling: day buckets before the last keepDays
 // calendar days (the cutoff the poll path uses) and graph buckets outside
-// each series' window. It returns the number of removed items (days, ports,
-// buckets and expired traffic interfaces).
+// each series' window. WAN outage history is aged by ageWAN. It returns the
+// number of removed items (days, ports, buckets, expired traffic interfaces)
+// plus the number of changed WAN tracks.
 func (s *State) EnforceRetention(now time.Time) int {
 	now = now.Local()
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
@@ -32,6 +33,35 @@ func (s *State) EnforceRetention(now time.Time) int {
 		before := len(th.Ifaces)
 		th.expire(now)
 		n += before - len(th.Ifaces)
+	}
+	n += ageWAN(s.p.WANStatus, now.AddDate(0, 0, -keepDays))
+	return n
+}
+
+// ageWAN forgets WAN outage history before cutoff. An online interface whose
+// last outage started before cutoff gets no LastDown and 0 outages; an
+// outage still going on since before cutoff keeps LastDown (it is the current
+// state) and counts as 1. A LastUp before cutoff is cleared. Since and
+// LinkDowns are current state and kept. It returns the number of tracks
+// changed.
+func ageWAN(m map[string]WANTrack, cutoff time.Time) int {
+	n := 0
+	for name, t := range m {
+		old := t
+		if !t.LastDown.IsZero() && t.LastDown.Before(cutoff) {
+			if t.Online {
+				t.LastDown, t.Outages = time.Time{}, 0
+			} else {
+				t.Outages = 1
+			}
+		}
+		if !t.LastUp.IsZero() && t.LastUp.Before(cutoff) {
+			t.LastUp = time.Time{}
+		}
+		if t != old {
+			m[name] = t
+			n++
+		}
 	}
 	return n
 }
