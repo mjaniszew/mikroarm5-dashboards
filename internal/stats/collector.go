@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -28,8 +29,12 @@ type Collector struct {
 	persist      func(Persisted) error
 	poll         time.Duration
 	persistEvery time.Duration
-	now          func() time.Time
-	log          *slog.Logger
+	// retention check cadence and the hook that deletes leftover files
+	// older than a cutoff; cleanFiles may be nil
+	retentionEvery time.Duration
+	cleanFiles     func(before time.Time) (int, error)
+	now            func() time.Time
+	log            *slog.Logger
 
 	prevTick   time.Time     // in-memory only; zero until first successful tick
 	prevUptime time.Duration // router uptime at prevTick
@@ -69,8 +74,32 @@ func NewCollector(client routeros.Client, st *State, persist func(Persisted) err
 		logger = slog.Default()
 	}
 	return &Collector{client: client, st: st, persist: persist, poll: poll,
-		persistEvery: persistEvery, now: now, log: logger,
+		persistEvery: persistEvery, retentionEvery: 24 * time.Hour, now: now, log: logger,
 		routes: routeMemory{}, loc: time.Local}
+}
+
+// SetRetention sets how often Run checks retention and the hook that deletes
+// leftover files older than a cutoff. Call it before Run.
+func (c *Collector) SetRetention(every time.Duration, cleanFiles func(before time.Time) (int, error)) {
+	c.retentionEvery, c.cleanFiles = every, cleanFiles
+}
+
+// CheckRetention deletes data older than keepDays against now, independent of
+// polling, then leftover files via the cleanFiles hook. The state is saved
+// only when something was removed from it.
+func (c *Collector) CheckRetention() error {
+	now := c.now()
+	n := c.st.EnforceRetention(now)
+	var files int
+	var ferr error
+	if c.cleanFiles != nil {
+		files, ferr = c.cleanFiles(now.Add(-keepDays * 24 * time.Hour))
+	}
+	c.log.Info("retention check", "removed", n, "files", files)
+	if n > 0 {
+		return errors.Join(ferr, c.PersistNow())
+	}
+	return ferr
 }
 
 // PersistNow saves the current persisted state immediately.
@@ -456,14 +485,22 @@ func delta(cur, last uint64) uint64 {
 func (c *Collector) Run(ctx context.Context) {
 	pollT := time.NewTicker(c.poll)
 	persistT := time.NewTicker(c.persistEvery)
+	retT := time.NewTicker(c.retentionEvery)
 	defer pollT.Stop()
 	defer persistT.Stop()
+	defer retT.Stop()
 
 	tick := func() {
 		if err := c.Tick(ctx); err != nil && ctx.Err() == nil {
 			c.log.Error("poll failed", "err", err)
 		}
 	}
+	checkRetention := func() {
+		if err := c.CheckRetention(); err != nil {
+			c.log.Error("retention check failed", "err", err)
+		}
+	}
+	checkRetention()
 	tick()
 	for {
 		select {
@@ -478,6 +515,8 @@ func (c *Collector) Run(ctx context.Context) {
 			if err := c.PersistNow(); err != nil {
 				c.log.Error("persist failed", "err", err)
 			}
+		case <-retT.C:
+			checkRetention()
 		}
 	}
 }

@@ -1429,3 +1429,104 @@ func TestWANLinkDownDuringFailedFetch(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+func TestCheckRetentionPersistsOnlyWhenRemoved(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	var persists int
+	e.col.persist = func(Persisted) error { persists++; return nil }
+	old := e.now.AddDate(0, 0, -45).Format(dayFormat)
+	imp := emptyPersisted()
+	imp.Daily["ether1"] = map[string]Bytes{old: {Rx: 1}}
+	e.st.Import(imp)
+	e.c.err = errors.New("router down") // apply never runs, so it never prunes
+	if err := e.col.Tick(context.Background()); err == nil {
+		t.Fatal("tick should fail")
+	}
+
+	var before []time.Time
+	files := 0
+	e.col.SetRetention(time.Hour, func(b time.Time) (int, error) {
+		before = append(before, b)
+		return files, nil
+	})
+	if err := e.col.CheckRetention(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.st.Export().Daily["ether1"][old]; ok {
+		t.Fatal("old day survived")
+	}
+	if persists != 1 {
+		t.Fatalf("persists = %d; want 1", persists)
+	}
+	if want := e.now.Add(-keepDays * 24 * time.Hour); len(before) != 1 || !before[0].Equal(want) {
+		t.Fatalf("cleanFiles before = %v; want [%v]", before, want)
+	}
+
+	files = 2 // files removed, but nothing left in state
+	if err := e.col.CheckRetention(); err != nil {
+		t.Fatal(err)
+	}
+	if persists != 1 {
+		t.Fatalf("persists after no-op check = %d; want 1", persists)
+	}
+}
+
+func TestCheckRetentionReturnsErrors(t *testing.T) {
+	e := newEnv(t)
+	ferr, perr := errors.New("files"), errors.New("disk")
+	e.col.persist = func(Persisted) error { return perr }
+	imp := emptyPersisted()
+	imp.Daily["x"] = map[string]Bytes{e.now.AddDate(0, 0, -45).Format(dayFormat): {Rx: 1}}
+	e.st.Import(imp)
+	e.col.SetRetention(time.Hour, func(time.Time) (int, error) { return 0, ferr })
+	err := e.col.CheckRetention()
+	if !errors.Is(err, ferr) || !errors.Is(err, perr) {
+		t.Fatalf("err = %v; want both errors", err)
+	}
+}
+
+// runRetention runs a real-clock collector (1h poll and persist) for d with
+// the given retention interval; it returns the cleanFiles call count and
+// whether the first call came before the first poll.
+func runRetention(t *testing.T, every, d time.Duration) (int32, bool) {
+	t.Helper()
+	e := newEnv(t, eth(0, 0))
+	col := NewCollector(e.c, e.st, func(Persisted) error { return nil },
+		time.Hour, time.Hour, time.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var n atomic.Int32
+	var firstBeforePoll atomic.Bool
+	col.SetRetention(every, func(time.Time) (int, error) {
+		if n.Add(1) == 1 {
+			firstBeforePoll.Store(e.st.Snapshot().UpdatedAt.IsZero())
+		}
+		return 0, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { col.Run(ctx); close(done) }()
+	time.Sleep(d)
+	cancel()
+	<-done
+	return n.Load(), firstBeforePoll.Load()
+}
+
+func TestRunChecksRetentionAtStartAndOnInterval(t *testing.T) {
+	n, atStart := runRetention(t, 20*time.Millisecond, 300*time.Millisecond)
+	if n < 5 {
+		t.Errorf("retention checks in 300ms with 20ms interval = %d; want >= 5", n)
+	}
+	if !atStart {
+		t.Error("first retention check should run at start, before the first poll")
+	}
+}
+
+func TestRunRetentionOnlyAtStartWithDailyInterval(t *testing.T) {
+	n, atStart := runRetention(t, 24*time.Hour, 200*time.Millisecond)
+	if n != 1 || !atStart {
+		t.Errorf("checks = %d, atStart = %v; want exactly 1 at start", n, atStart)
+	}
+	e := newEnv(t) // no SetRetention: cleanFiles is nil
+	if err := e.col.CheckRetention(); err != nil {
+		t.Fatal(err)
+	}
+}
