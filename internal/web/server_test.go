@@ -22,8 +22,9 @@ import (
 )
 
 type stubClient struct {
-	step uint64
-	cerr error // returned by Clients when set
+	step  uint64
+	extra []routeros.Interface // appended to Interfaces
+	cerr  error                // returned by Clients when set
 }
 
 func (s *stubClient) Resource(context.Context) (routeros.Resource, error) {
@@ -37,11 +38,11 @@ func (s *stubClient) Health(context.Context) (routeros.Health, error) {
 func (s *stubClient) Interfaces(context.Context) ([]routeros.Interface, error) {
 	s.step++
 	n := s.step * 1_000_000
-	return []routeros.Interface{
+	return append([]routeros.Interface{
 		{Name: "wan_eth1", Type: "ether", Running: true, RxBytes: n, TxBytes: n / 2},
 		{Name: "ether2", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
 		{Name: "ether3_ap", Type: "ether", Running: true, RxBytes: n, TxBytes: n},
-	}, nil
+	}, s.extra...), nil
 }
 func (s *stubClient) GraphingInterfaces(context.Context) ([]routeros.GraphingRule, error) {
 	return nil, nil
@@ -299,17 +300,18 @@ func TestDashboardWANStatus(t *testing.T) {
 	if m := decode(t, w).(map[string]any); m["wan"] != nil {
 		t.Fatalf("wan without list: %v", m["wan"])
 	}
-	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1, nope")})
+	e.stub.extra = []routeros.Interface{{Name: "lte1", Type: "lte", LinkDowns: 2, LastLinkDown: "2026-01-01 09:00:00"}}
+	e.st.SetSettings(stats.SettingsInput{WAN: ptr("wan_eth1, nope, lte1")})
 	e.tick()
 	e.tick()
 	e.clk = e.clk.Add(95 * time.Second) // request later than the last poll
 	w = e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
 	wan := decode(t, w).(map[string]any)["wan"].(map[string]any)
 	list, ok := wan["status"].([]any)
-	if !ok || len(list) != 2 {
+	if !ok || len(list) != 3 {
 		t.Fatalf("status: %v", wan["status"])
 	}
-	for i, want := range []struct{ name, state string }{{"wan_eth1", "online"}, {"nope", "unknown"}} {
+	for i, want := range []struct{ name, state string }{{"wan_eth1", "online"}, {"nope", "unknown"}, {"lte1", "offline"}} {
 		st := list[i].(map[string]any)
 		if got := strings.Join(keys(st), ","); got != "forSec,lastDown,lastUp,name,outages,reason,since,state" {
 			t.Fatalf("status keys %s", got)
@@ -330,6 +332,13 @@ func TestDashboardWANStatus(t *testing.T) {
 	}
 	if on["lastDown"] != "" || on["outages"].(float64) != 0 {
 		t.Fatalf("%v", on)
+	}
+	if unk := list[1].(map[string]any); unk["since"] != "" || unk["forSec"].(float64) != 0 {
+		t.Fatalf("unknown: %v", unk)
+	}
+	off := list[2].(map[string]any)
+	if off["reason"] != "link down" || off["outages"].(float64) < 1 || off["lastUp"] == "" {
+		t.Fatalf("offline: %v", off)
 	}
 }
 

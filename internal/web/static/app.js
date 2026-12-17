@@ -330,9 +330,8 @@
     return i < 3 ? s + ' ' + Math.floor(sec % u[i][0] / u[i + 1][0]) + u[i + 1][1] : s;
   }
   function fmtDate(s) {
-    if (!s) { return ''; }
-    var d = new Date(s);
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    var d = new Date(s || NaN);
+    return isNaN(d) ? '' : d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
 
   function renderWANStatus(list) {
@@ -346,9 +345,9 @@
       h.appendChild(el('span', 'chip ' + (on ? 'ok' : off ? 'bad' : 'off'), on ? 'Online' : off ? 'Offline' : 'Unknown'));
       it.appendChild(h);
       var rows = on ? [['Uptime', fmtDur(w.forSec)], ['Last down', fmtDate(w.lastDown) || 'never'], ['Outages', w.outages]] :
-        off ? [['Reason', w.reason], ['Downtime', fmtDur(w.forSec)], ['Last up', fmtDate(w.lastUp) || 'unknown'], ['Outages', w.outages]] : [];
+        off ? [w.reason && ['Reason', w.reason], ['Downtime', fmtDur(w.forSec)], ['Last up', fmtDate(w.lastUp) || 'unknown'], ['Outages', w.outages]] : [];
       if (!on && !off) { it.appendChild(el('p', 'wan-row muted', 'Not found on router')); }
-      rows.forEach(function (r) {
+      rows.filter(Boolean).forEach(function (r) {
         var p = el('p', 'wan-row');
         p.appendChild(el('small', '', r[0]));
         p.appendChild(el('span', 'mono', String(r[1])));
