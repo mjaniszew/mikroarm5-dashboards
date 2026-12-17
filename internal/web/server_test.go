@@ -1048,3 +1048,16 @@ func TestDashboardUpdatedAtMillis(t *testing.T) {
 		t.Fatalf("updatedAt %q (%v), want %v with ms", got, err, e.clk)
 	}
 }
+
+// After the retention check clears an old LastDown, "never" would be false:
+// the WAN tile says there was no outage in the retained 30 days instead.
+func TestAppJSWANNoRecentOutage(t *testing.T) {
+	e := newEnv(t)
+	js := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
+	if !strings.Contains(js, "'none in 30 days'") {
+		t.Error("app.js missing 'none in 30 days'")
+	}
+	if strings.Contains(js, "|| 'never'") {
+		t.Error("app.js still shows 'never' for an empty last down")
+	}
+}

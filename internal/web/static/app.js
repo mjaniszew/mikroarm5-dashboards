@@ -361,7 +361,7 @@
       h.appendChild(el('b', 'mono', w.name));
       h.appendChild(el('span', 'chip ' + (on ? 'ok' : off ? 'bad' : 'off'), on ? 'Online' : off ? 'Offline' : 'Unknown'));
       it.appendChild(h);
-      var rows = on ? [['Uptime', fmtDur(w.forSec)], ['Last down', fmtDate(w.lastDown) || 'never'], ['Outages', w.outages]] :
+      var rows = on ? [['Uptime', fmtDur(w.forSec)], ['Last down', fmtDate(w.lastDown) || 'none in 30 days'], ['Outages', w.outages]] :
         off ? [w.reason && ['Reason', w.reason], ['Downtime', fmtDur(w.forSec)], ['Last up', fmtDate(w.lastUp) || 'unknown'], ['Outages', w.outages]] : [];
       if (!on && !off) { it.appendChild(el('p', 'wan-row muted', 'Not found on router')); }
       rows.filter(Boolean).forEach(function (r) {
