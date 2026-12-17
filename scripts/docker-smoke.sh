@@ -79,6 +79,17 @@ d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("totalRxBps",0)>0 else 1)
 PY
 pass "dashboard stale=false, totalRxBps>0"
 
+echo "== web refresh follows POLL_INTERVAL=2s"
+curl -sf -b "$JAR" "$BASE/" | grep -q 'data-poll-ms="2000"' || fail "home page lacks data-poll-ms=\"2000\""
+pass "home page data-poll-ms=\"2000\""
+python3 - "$TMP/dash.json" <<'PY' || fail "nextRefreshMs not in (0, 2250]"
+import json,sys
+n=json.load(open(sys.argv[1])).get("nextRefreshMs")
+print("nextRefreshMs:",n)
+sys.exit(0 if type(n) is int and 0<n<=2250 else 1)
+PY
+pass "dashboard nextRefreshMs in (0, 2250]"
+
 curl -sf -b "$JAR" "$BASE/api/interfaces" | pretty > "$PROOF/interfaces.json" || fail "interfaces"
 pass "/api/interfaces ok"
 
