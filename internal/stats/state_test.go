@@ -3,6 +3,7 @@ package stats
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/storage"
@@ -525,5 +526,63 @@ func TestStateTrafficView(t *testing.T) {
 	st.snap.Interfaces = nil
 	if v := st.Traffic(at("2026-12-13T10:06:00Z")); len(v.Daily.Series) != 1 {
 		t.Fatalf("absent iface without data must be hidden: %+v", v.Daily.Series)
+	}
+}
+
+func TestExportImportWANStatus(t *testing.T) {
+	st := NewState()
+	at := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	st.mu.Lock()
+	st.p.WANStatus["wan"] = WANTrack{Online: true, Since: at, LastDown: at.Add(-time.Hour), Outages: 2, LinkDowns: 1}
+	st.mu.Unlock()
+
+	exp := st.Export()
+	exp.WANStatus["x"] = WANTrack{} // must not alias
+	if _, ok := st.Export().WANStatus["x"]; ok {
+		t.Fatal("export aliases state")
+	}
+
+	dir := t.TempDir()
+	if err := storage.Save(dir, st.Export()); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st2 := NewState()
+	st2.Import(loaded)
+	got := st2.Export().WANStatus["wan"]
+	want := st.Export().WANStatus["wan"]
+	if got.Online != want.Online || !got.Since.Equal(want.Since) || !got.LastDown.Equal(want.LastDown) ||
+		got.Outages != 2 || got.LinkDowns != 1 {
+		t.Fatalf("round trip: %+v vs %+v", got, want)
+	}
+	// Import copies the map
+	in := emptyPersisted()
+	in.WANStatus["a"] = WANTrack{Outages: 1}
+	st3 := NewState()
+	st3.Import(in)
+	in.WANStatus["b"] = WANTrack{}
+	if _, ok := st3.Export().WANStatus["b"]; ok {
+		t.Fatal("import aliases caller map")
+	}
+	// nil -> empty map
+	st4 := NewState()
+	st4.Import(Persisted{})
+	if st4.Export().WANStatus == nil {
+		t.Fatal("nil WANStatus after import")
+	}
+}
+
+func TestSnapshotWANStatusIsCopy(t *testing.T) {
+	st := NewState()
+	st.mu.Lock()
+	st.snap = Snapshot{WAN: &WANView{Status: []WANStatusView{{Name: "a"}}}}
+	st.mu.Unlock()
+	s := st.Snapshot()
+	s.WAN.Status[0].Name = "x"
+	if st.Snapshot().WAN.Status[0].Name != "a" {
+		t.Fatal("WAN status aliased")
 	}
 }

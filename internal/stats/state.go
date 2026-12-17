@@ -2,6 +2,7 @@
 package stats
 
 import (
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,9 @@ type Persisted struct {
 
 	// TrafficHistory is the per-interface traffic history of the Network page.
 	TrafficHistory *TrafficHistory `json:"trafficHistory,omitempty"`
+
+	// WANStatus is the online/offline history per configured WAN interface.
+	WANStatus map[string]WANTrack `json:"wanStatus,omitempty"`
 }
 
 // PortSeen is a bridge port and the day ("2006-01-02") it was last seen.
@@ -81,8 +85,26 @@ type IfaceView struct {
 type WANView struct {
 	RxBps      float64
 	TxBps      float64
-	Interfaces []string // matched names
-	Unknown    []string // configured names not present on the router
+	Interfaces []string        // matched names
+	Unknown    []string        // configured names not present on the router
+	Status     []WANStatusView // one per configured name, in setting order
+}
+
+// WAN status states.
+const (
+	WANOnline  = "online"
+	WANOffline = "offline"
+	WANUnknown = "unknown"
+)
+
+// ReasonNotFound is the reason of a configured WAN name not on the router.
+const ReasonNotFound = "not found"
+
+// WANStatusView is the online/offline state of one configured WAN interface.
+type WANStatusView struct {
+	Name, State, Reason     string // State is WANOnline, WANOffline or WANUnknown
+	Since, LastDown, LastUp time.Time
+	Outages                 int
 }
 
 // ClientView is one row of the clients page. Rx is download to the client.
@@ -135,6 +157,7 @@ func emptyPersisted() Persisted {
 		LastCounters: map[string]Bytes{},
 		ClientDaily:  map[string]map[string]Bytes{},
 		ClientPorts:  map[string]PortSeen{},
+		WANStatus:    map[string]WANTrack{},
 
 		ResourceHistory: NewHistory(),
 		TrafficHistory:  NewTrafficHistory(),
@@ -165,6 +188,9 @@ func copySnapshot(in Snapshot) Snapshot {
 		w := *in.WAN
 		w.Interfaces = copyStrings(in.WAN.Interfaces)
 		w.Unknown = copyStrings(in.WAN.Unknown)
+		if in.WAN.Status != nil {
+			w.Status = append([]WANStatusView{}, in.WAN.Status...)
+		}
 		out.WAN = &w
 	}
 	if in.Interfaces != nil {
@@ -248,6 +274,7 @@ func (s *State) Export() Persisted {
 		LastCounters: make(map[string]Bytes, len(s.p.LastCounters)),
 		ClientDaily:  copyDaily(s.p.ClientDaily),
 		ClientPorts:  copyPorts(s.p.ClientPorts),
+		WANStatus:    maps.Clone(s.p.WANStatus),
 
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
@@ -292,6 +319,10 @@ func (s *State) Import(p Persisted) {
 		p.ClientDaily = map[string]map[string]Bytes{}
 	}
 	p.ClientPorts = copyPorts(p.ClientPorts) // never nil; not aliased with the caller
+	p.WANStatus = maps.Clone(p.WANStatus)    // not aliased with the caller
+	if p.WANStatus == nil {
+		p.WANStatus = map[string]WANTrack{}
+	}
 	if p.ResourceHistory == nil {
 		p.ResourceHistory = NewHistory()
 	} else {

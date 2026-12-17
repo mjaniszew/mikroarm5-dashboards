@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -38,16 +40,23 @@ type stubClient struct {
 	wanErr     error
 	loc        *time.Location
 	clockErr   error
+	wanCalls   int
+	clockCalls int
 }
 
 func (c *stubClient) WAN(context.Context) (routeros.WANData, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.wan, c.wanErr
+	c.wanCalls++
+	d := c.wan
+	d.Routes = append([]routeros.Route(nil), c.wan.Routes...)
+	d.DHCPClients = append([]routeros.DHCPClient(nil), c.wan.DHCPClients...)
+	return d, c.wanErr
 }
 func (c *stubClient) Clock(context.Context) (*time.Location, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.clockCalls++
 	if c.loc == nil && c.clockErr == nil {
 		return time.UTC, nil
 	}
@@ -1102,5 +1111,242 @@ func TestCollectorSkipsLongGap(t *testing.T) {
 	pts := traffic(e).Ifaces["ether1"].Daily.Points
 	if len(pts) != 1 || pts[0].Rx != 100 {
 		t.Fatalf("%+v", pts)
+	}
+}
+
+// wanUp is a running WAN interface.
+func wanUp(name string) routeros.Interface {
+	return routeros.Interface{Name: name, Type: "ether", Running: true}
+}
+
+func (c *stubClient) setIface(name string, f func(*routeros.Interface)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.ifaces {
+		if c.ifaces[i].Name == name {
+			f(&c.ifaces[i])
+		}
+	}
+}
+
+func (c *stubClient) setRoutes(r ...routeros.Route) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wan.Routes = r
+}
+
+func wanStatus(t *testing.T, s Snapshot, name string) WANStatusView {
+	t.Helper()
+	if s.WAN == nil {
+		t.Fatal("WAN nil")
+	}
+	for _, v := range s.WAN.Status {
+		if v.Name == name {
+			return v
+		}
+	}
+	t.Fatalf("no status for %q: %+v", name, s.WAN.Status)
+	return WANStatusView{}
+}
+
+func TestWANStatusOrderAndUnknown(t *testing.T) {
+	e := newEnv(t, wanUp("wan"), wanUp("lte"), eth(0, 0))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan,lte,nope")})
+	s := e.tick(t, 0)
+	if s.WAN == nil || len(s.WAN.Status) != 3 {
+		t.Fatalf("status %+v", s.WAN)
+	}
+	for i, n := range []string{"wan", "lte", "nope"} {
+		if s.WAN.Status[i].Name != n {
+			t.Fatalf("order %+v", s.WAN.Status)
+		}
+	}
+	if v := s.WAN.Status[0]; v.State != "online" || !v.Since.Equal(e.now) {
+		t.Fatalf("wan %+v", v)
+	}
+	if v := s.WAN.Status[2]; v.State != "unknown" || v.Reason != "not found" {
+		t.Fatalf("nope %+v", v)
+	}
+	if _, ok := e.st.Export().WANStatus["nope"]; ok {
+		t.Fatal("unknown iface must not be tracked")
+	}
+}
+
+func TestWANRouteOutage(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	s := e.tick(t, 0)
+	if v := wanStatus(t, s, "wan"); v.State != "online" || v.Outages != 0 {
+		t.Fatalf("%+v", v)
+	}
+	t1 := e.now
+	// unresolved gateway: immediate-gw gone, remembered by route ID
+	e.c.setRoutes(routeros.Route{ID: "*1", Gateway: "1.2.3.4", Inactive: true})
+	s = e.tick(t, 10*time.Second)
+	v := wanStatus(t, s, "wan")
+	if v.State != "offline" || v.Reason != ReasonGateway || v.Outages != 1 ||
+		!v.LastUp.Equal(t1) || !v.Since.Equal(e.now) || !v.LastDown.Equal(e.now) {
+		t.Fatalf("%+v", v)
+	}
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	s = e.tick(t, 10*time.Second)
+	if v := wanStatus(t, s, "wan"); v.State != "online" || v.Reason != "" || !v.Since.Equal(e.now) || v.Outages != 1 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANLinkDown(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.tick(t, 0)
+	down := e.now.Add(5 * time.Second)
+	e.c.setIface("wan", func(i *routeros.Interface) {
+		i.Running, i.LinkDowns = false, 1
+		i.LastLinkDown = down.In(time.UTC).Format(time.DateTime) // stub clock is UTC
+	})
+	s := e.tick(t, 10*time.Second)
+	v := wanStatus(t, s, "wan")
+	if v.State != "offline" || v.Reason != ReasonLinkDown || v.Outages != 1 ||
+		!v.LastDown.Equal(down) || !v.Since.Equal(down) {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANFetchErrorLinkOnly(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	var buf bytes.Buffer
+	e.col.log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Inactive: true})
+	e.c.wanErr = errors.New("boom")
+	e.tick(t, 0)
+	s := e.tick(t, time.Second)
+	if v := wanStatus(t, s, "wan"); v.State != "online" {
+		t.Fatalf("link-only: %+v", v)
+	}
+	if n := strings.Count(buf.String(), "WAN fetch failed"); n != 1 {
+		t.Fatalf("warnings %d:\n%s", n, buf.String())
+	}
+	e.c.mu.Lock()
+	e.c.wanErr = nil
+	e.c.mu.Unlock()
+	s = e.tick(t, time.Second)
+	if v := wanStatus(t, s, "wan"); v.State != "offline" || v.Reason != ReasonGateway {
+		t.Fatalf("%+v", v)
+	}
+	if !strings.Contains(buf.String(), "WAN data readable again") {
+		t.Fatalf("no recovery log:\n%s", buf.String())
+	}
+}
+
+func TestWANNotFetchedWithoutList(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	for i := 0; i < identityEvery+1; i++ {
+		e.tick(t, time.Second)
+	}
+	if e.c.wanCalls != 0 || e.c.clockCalls != 0 {
+		t.Fatalf("wan %d clock %d", e.c.wanCalls, e.c.clockCalls)
+	}
+	if e.st.Export().WANStatus == nil {
+		t.Fatal("nil map")
+	}
+}
+
+func TestWANClockCadence(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.clockErr = errors.New("boom")
+	e.tick(t, 0)
+	for i := 0; i < identityEvery-1; i++ {
+		e.tick(t, time.Second)
+	}
+	if e.c.clockCalls != 1 || e.c.wanCalls != identityEvery {
+		t.Fatalf("clock %d wan %d", e.c.clockCalls, e.c.wanCalls)
+	}
+	e.c.clockErr = nil
+	e.tick(t, time.Second)
+	if e.c.clockCalls != 2 {
+		t.Fatalf("clock %d", e.c.clockCalls)
+	}
+}
+
+func TestWANRemovedNameDropsTrack(t *testing.T) {
+	e := newEnv(t, wanUp("wan"), wanUp("lte"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan,lte")})
+	e.tick(t, 0)
+	if ws := e.st.Export().WANStatus; len(ws) != 2 {
+		t.Fatalf("%+v", ws)
+	}
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.tick(t, time.Second)
+	if ws := e.st.Export().WANStatus; len(ws) != 1 || ws["wan"].Since.IsZero() {
+		t.Fatalf("%+v", ws)
+	}
+	e.st.SetSettings(SettingsInput{WAN: ptr("")})
+	e.tick(t, time.Second)
+	if ws := e.st.Export().WANStatus; len(ws) != 0 {
+		t.Fatalf("%+v", ws)
+	}
+}
+
+func TestWANRouterReboot(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.res = routeros.Resource{Uptime: time.Hour}
+	e.tick(t, 0)
+	e.c.res.Uptime = 30 * time.Second
+	s := e.tick(t, time.Minute)
+	v := wanStatus(t, s, "wan")
+	if v.State != "online" || v.Outages != 1 || !v.LastDown.Equal(e.now.Add(-30*time.Second)) {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANPersistAcrossRestart(t *testing.T) {
+	e := newEnv(t, routeros.Interface{Name: "wan", Type: "ether", Running: true, LinkDowns: 2})
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.res = routeros.Resource{Uptime: time.Hour}
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	e.tick(t, 0)
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Inactive: true})
+	e.c.res.Uptime += 10 * time.Second
+	e.tick(t, 10*time.Second)
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	e.c.res.Uptime += 10 * time.Second
+	s := e.tick(t, 10*time.Second)
+	before := wanStatus(t, s, "wan")
+	if before.Outages != 3 || before.State != "online" {
+		t.Fatalf("%+v", before)
+	}
+
+	e2 := newEnv(t, routeros.Interface{Name: "wan", Type: "ether", Running: true, LinkDowns: 2})
+	e2.st.Import(e.st.Export())
+	e2.now = e.now
+	e2.c.res = routeros.Resource{Uptime: e.c.res.Uptime + time.Minute}
+	e2.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	s = e2.tick(t, time.Minute)
+	v := wanStatus(t, s, "wan")
+	if v.State != "online" || v.Outages != 3 || !v.Since.Equal(before.Since) || !v.LastUp.Equal(before.LastUp) {
+		t.Fatalf("after restart %+v, before %+v", v, before)
+	}
+	e2.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Inactive: true})
+	e2.c.res.Uptime += 10 * time.Second
+	s = e2.tick(t, 10*time.Second)
+	if v := wanStatus(t, s, "wan"); v.State != "offline" || v.Outages != 4 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANUsesRouterClock(t *testing.T) {
+	e := newEnv(t, routeros.Interface{Name: "wan", Type: "ether", LinkDowns: 1, LastLinkDown: "2026-12-17 03:09:19"})
+	e.c.loc = time.FixedZone("CET", 3600)
+	e.now = time.Date(2026, 12, 17, 4, 0, 0, 0, time.UTC)
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	s := e.tick(t, 0)
+	v := wanStatus(t, s, "wan")
+	want := time.Date(2026, 12, 17, 2, 9, 19, 0, time.UTC)
+	if v.State != "offline" || v.Reason != ReasonLinkDown || !v.LastDown.Equal(want) {
+		t.Fatalf("%+v want LastDown %v", v, want)
 	}
 }

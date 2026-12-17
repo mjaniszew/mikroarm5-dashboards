@@ -48,6 +48,14 @@ type Collector struct {
 	selInit      bool // keepLoaded decided (first apply)
 	keepLoaded   bool // selection loaded from disk; kept until rules are known
 
+	// WAN status inputs, in memory only
+	routes       routeMemory    // default route ID -> interface
+	wanFailing   bool           // last WAN data fetch failed
+	loc          *time.Location // router time zone; last good Clock result
+	clockTried   bool           // Clock fetched or tried at least once
+	clockAge     int            // ticks since Clock was last fetched or tried
+	clockFailing bool           // last Clock fetch failed
+
 	persistMu sync.Mutex // serialises persist calls (collector vs HTTP handler)
 }
 
@@ -61,7 +69,8 @@ func NewCollector(client routeros.Client, st *State, persist func(Persisted) err
 		logger = slog.Default()
 	}
 	return &Collector{client: client, st: st, persist: persist, poll: poll,
-		persistEvery: persistEvery, now: now, log: logger}
+		persistEvery: persistEvery, now: now, log: logger,
+		routes: routeMemory{}, loc: time.Local}
 }
 
 // PersistNow saves the current persisted state immediately.
@@ -116,7 +125,8 @@ func (c *Collector) Tick(ctx context.Context) error {
 					c.rules, c.rulesKnown, c.rulesFailing = rules, true, false
 				}
 			}
-			c.apply(res, h, ifaces, identity, haveIdentity, cd, cErr)
+			wd, wanOK := c.fetchWAN(ctx)
+			c.apply(res, h, ifaces, identity, haveIdentity, cd, cErr, wd, wanOK)
 			return nil
 		}
 	}
@@ -127,8 +137,49 @@ func (c *Collector) Tick(ctx context.Context) error {
 	return err
 }
 
+// fetchWAN reads routes/DHCP clients and, on the identity cadence, the
+// router clock. Nothing is fetched while the WAN list is empty. ok is false
+// when the WAN data is unavailable; a failure streak logs once.
+func (c *Collector) fetchWAN(ctx context.Context) (wd routeros.WANData, ok bool) {
+	if len(c.st.Settings().WANInterfaces) == 0 {
+		return wd, false
+	}
+	c.clockAge++
+	if !c.clockTried || c.clockAge >= identityEvery {
+		c.clockTried, c.clockAge = true, 0
+		if loc, err := c.client.Clock(ctx); err != nil {
+			if !c.clockFailing {
+				c.log.Warn("router clock fetch failed", "err", err)
+			}
+			c.clockFailing = true
+		} else {
+			if c.clockFailing {
+				c.log.Info("router clock readable again")
+			}
+			c.clockFailing = false
+			if loc != nil {
+				c.loc = loc
+			}
+		}
+	}
+	wd, err := c.client.WAN(ctx)
+	if err != nil {
+		if !c.wanFailing {
+			c.log.Warn("WAN fetch failed", "err", err)
+		}
+		c.wanFailing = true
+		return routeros.WANData{}, false
+	}
+	if c.wanFailing {
+		c.log.Info("WAN data readable again")
+	}
+	c.wanFailing = false
+	return wd, true
+}
+
 func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []routeros.Interface,
-	identity string, haveIdentity bool, cd routeros.ClientData, cErr error) {
+	identity string, haveIdentity bool, cd routeros.ClientData, cErr error,
+	wd routeros.WANData, wanOK bool) {
 	now := c.now().Local()
 	today := now.Format(dayFormat)
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
@@ -239,6 +290,12 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 			delete(st.p.LastCounters, name)
 		}
 	}
+	prevPoll := st.p.CountersAt // previous successful poll, survives restarts
+	var rebootAt time.Time
+	if rebooted {
+		rebootAt = now.Add(-res.Uptime)
+	}
+	status := c.wanStatus(now, prevPoll, rebootAt, ifaces, wd, wanOK)
 	st.p.LastUptimeSeconds = int64(res.Uptime / time.Second)
 	st.p.CountersAt = now
 
@@ -260,7 +317,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 
 	var wan *WANView
 	if names := st.p.Settings.WANInterfaces; len(names) > 0 {
-		wan = &WANView{}
+		wan = &WANView{Status: status}
 		byName := make(map[string]IfaceView, len(views))
 		for _, v := range views {
 			byName[v.Name] = v
@@ -300,6 +357,64 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	}
 	c.prevTick = now
 	c.prevUptime = res.Uptime
+}
+
+// wanStatus advances the persisted WAN tracks of the configured names and
+// returns their views in setting order. Tracks of names no longer configured
+// are dropped. Must be called with st.mu held.
+func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []routeros.Interface,
+	wd routeros.WANData, wanOK bool) []WANStatusView {
+	p := &c.st.p
+	names := p.Settings.WANInterfaces
+	configured := make(map[string]bool, len(names))
+	for _, n := range names {
+		configured[n] = true
+	}
+	for n := range p.WANStatus {
+		if !configured[n] {
+			delete(p.WANStatus, n)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	byName := make(map[string]routeros.Interface, len(ifaces))
+	all := make(map[string]bool, len(ifaces))
+	for _, in := range ifaces {
+		byName[in.Name], all[in.Name] = in, true
+	}
+	var routes map[string][]routeros.Route
+	if wanOK {
+		routes = c.routes.resolve(wd.Routes, all)
+	}
+	parse := func(s string) time.Time {
+		t, _ := routeros.ParseTime(s, c.loc)
+		return t
+	}
+	out := make([]WANStatusView, 0, len(names))
+	for _, n := range names {
+		in, ok := byName[n]
+		if !ok {
+			out = append(out, WANStatusView{Name: n, State: WANUnknown, Reason: ReasonNotFound})
+			continue
+		}
+		online, reason := evalWAN(in, wd.DHCPClients, routes[n], wanOK)
+		obs := wanObs{Online: online, Reason: reason, LinkDowns: in.LinkDowns,
+			LinkUp: parse(in.LastLinkUp), LinkDown: parse(in.LastLinkDown)}
+		var prev *WANTrack
+		if t, ok := p.WANStatus[n]; ok {
+			prev = &t
+		}
+		t := trackWAN(prev, obs, now, prevPoll, rebootAt)
+		p.WANStatus[n] = t
+		state := WANOffline
+		if t.Online {
+			state = WANOnline
+		}
+		out = append(out, WANStatusView{Name: n, State: state, Reason: reason,
+			Since: t.Since, LastDown: t.LastDown, LastUp: t.LastUp, Outages: t.Outages})
+	}
+	return out
 }
 
 // pruneDaily deletes days before cutoff and keys left without days.
