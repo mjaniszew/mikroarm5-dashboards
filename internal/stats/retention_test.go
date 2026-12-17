@@ -131,6 +131,41 @@ func TestRetentionGraphSeries(t *testing.T) {
 	if got := pointTimes(tr.Ifaces["a"].Monthly.Points); !reflect.DeepEqual(got, wantMonthly) {
 		t.Errorf("a monthly = %v, want %v", got, wantMonthly)
 	}
+
+	// Boundary: a bucket starting exactly at now-Window is dropped, the next
+	// one (now-Window+Step) is kept. now is aligned to every step.
+	now := time.Unix(aligned(0, monthlyStep), 0)
+	u := now.Unix()
+	edge := func(sr Series) []int64 { return []int64{u - sr.Window, u - sr.Window + sr.Step} }
+	h = NewHistory()
+	for _, sr := range []*Series{&h.Daily, &h.Weekly, &h.Monthly} {
+		for _, ts := range edge(*sr) {
+			sr.Points = append(sr.Points, Point{T: ts, N: 1, CPU: 1})
+		}
+	}
+	it := newIfaceTraffic()
+	for _, sr := range []*TrafficSeries{&it.Daily, &it.Monthly} {
+		for _, ts := range []int64{u - sr.Window, u - sr.Window + sr.Step} {
+			sr.Points = append(sr.Points, TrafficPoint{T: ts, Ms: 1000, Rx: 1})
+		}
+	}
+	th = NewTrafficHistory()
+	th.Ifaces["a"] = it
+	st = NewState()
+	st.p.ResourceHistory, st.p.TrafficHistory = h, th
+	if n := st.EnforceRetention(now); n != 5 {
+		t.Errorf("boundary: removed = %d, want 5", n)
+	}
+	for name, sr := range map[string]Series{"daily": h.Daily, "weekly": h.Weekly, "monthly": h.Monthly} {
+		if got, want := pointTimes(sr.Points), edge(sr)[1:]; !reflect.DeepEqual(got, want) {
+			t.Errorf("boundary %s = %v, want %v", name, got, want)
+		}
+	}
+	for name, sr := range map[string]TrafficSeries{"daily": it.Daily, "monthly": it.Monthly} {
+		if got, want := pointTimes(sr.Points), []int64{u - sr.Window + sr.Step}; !reflect.DeepEqual(got, want) {
+			t.Errorf("boundary traffic %s = %v, want %v", name, got, want)
+		}
+	}
 }
 
 // Import sanitizes relative to the newest point, so a file holding only old

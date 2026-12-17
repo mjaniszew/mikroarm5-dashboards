@@ -30,10 +30,7 @@ func (s *State) EnforceRetention(now time.Time) int {
 		}
 	}
 	if th := s.p.TrafficHistory; th != nil {
-		for _, it := range th.Ifaces {
-			if it == nil {
-				continue
-			}
+		for _, it := range th.Ifaces { // never nil: Import sanitizes, Add creates
 			n += pruneCount(&it.Daily.Points, u-it.Daily.Window)
 			n += pruneCount(&it.Monthly.Points, u-it.Monthly.Window)
 		}
