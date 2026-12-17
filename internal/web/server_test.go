@@ -1016,3 +1016,35 @@ func TestDashboardNextRefreshMs(t *testing.T) {
 		}
 	}
 }
+
+// app.js takes its refresh interval from the page (POLL_INTERVAL) and the
+// timing hint from /api/dashboard instead of a hardcoded 5 s.
+func TestAppJSFollowsPollInterval(t *testing.T) {
+	e := newEnv(t)
+	js := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
+	for _, want := range []string{"data-poll-ms", "nextRefreshMs", "setTimeout(cycle"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js missing %s", want)
+		}
+	}
+	for _, bad := range []string{"POLL_MS = 5000", "POINTS = 24"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("app.js still hardcodes %s", bad)
+		}
+	}
+}
+
+// updatedAt has millisecond precision so the browser can tell two snapshots
+// apart even when they land in the same second (POLL_INTERVAL=1s).
+func TestDashboardUpdatedAtMillis(t *testing.T) {
+	e := newEnvPoll(t, time.Second)
+	e.clk = e.clk.Add(123 * time.Millisecond)
+	e.col.Tick(context.Background())
+	c := e.login(t)
+	m := decode(t, e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)).(map[string]any)
+	got, _ := m["updatedAt"].(string)
+	ts, err := time.Parse(time.RFC3339Nano, got)
+	if err != nil || !ts.Equal(e.clk) || !regexp.MustCompile(`T\d\d:\d\d:\d\d\.123`).MatchString(got) {
+		t.Fatalf("updatedAt %q (%v), want %v with ms", got, err, e.clk)
+	}
+}

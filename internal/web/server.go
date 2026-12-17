@@ -174,7 +174,9 @@ func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 		TemperatureC: sn.TemperatureC, TotalRxBps: sn.TotalRxBps, TotalTxBps: sn.TotalTxBps,
 		Stale: sn.Stale, LastError: sn.LastError,
 	}
-	d.UpdatedAt = rfc3339(sn.UpdatedAt)
+	if !sn.UpdatedAt.IsZero() { // ms precision: polls can be 1 s apart or less
+		d.UpdatedAt = sn.UpdatedAt.Format("2006-01-02T15:04:05.000Z07:00")
+	}
 	for _, c := range sn.Clients {
 		if c.Wireless {
 			d.Clients.Wireless++

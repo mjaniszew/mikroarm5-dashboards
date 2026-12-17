@@ -3,8 +3,8 @@
   'use strict';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
-  var POLL_MS = 5000;
-  var POINTS = 24; // ring buffer size: 24 x 5s = 2 minutes
+  var POLL_MS = Math.max(+document.body.getAttribute('data-poll-ms') || 5000, 100); // POLL_INTERVAL
+  var POINTS = Math.min(600, Math.max(2, Math.round(120000 / POLL_MS))); // ring buffer: 2 minutes of polls
   var COLORS = { cpu: '#38bdf8', mem: '#34d399', disk: '#fb923c', total: '#a78bfa', totalTx: '#f472b6', rx: '#38bdf8', tx: '#34d399' };
 
   function scale(v, units, base) {
@@ -42,8 +42,10 @@
     if (r.status === 401) { window.location = '/login'; throw new Error('unauthorized'); }
     return r;
   }
-  function getJSON(url) {
-    return fetch(url, { credentials: 'same-origin' }).then(check).then(function (r) {
+  function getJSON(url, ms) {
+    var ac = ms && window.AbortController ? new AbortController() : null;
+    if (ac) { setTimeout(function () { ac.abort(); }, ms); }
+    return fetch(url, { credentials: 'same-origin', signal: ac ? ac.signal : undefined }).then(check).then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.json();
     });
@@ -51,7 +53,21 @@
   function poll(url, render, ms) {
     function tick() { getJSON(url).then(render).catch(function () {}); }
     tick();
-    setInterval(tick, ms || POLL_MS);
+    setInterval(tick, ms);
+  }
+  // Live data: feeds[0] is /api/dashboard, whose nextRefreshMs says when the
+  // backend's next router poll lands, so every cycle shows fresh data.
+  function live(feeds) {
+    function cycle() {
+      var next = POLL_MS;
+      Promise.all(feeds.map(function (f, i) {
+        return getJSON(f[0], Math.max(10000, 2 * POLL_MS)).then(function (d) {
+          if (!i && d.nextRefreshMs > 0) { next = Math.min(d.nextRefreshMs, 2 * POLL_MS); }
+          f[1](d);
+        }).catch(function () {});
+      })).then(function () { setTimeout(cycle, next); });
+    }
+    cycle();
   }
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -144,7 +160,8 @@
     var step = iw / (POINTS - 1), off = POINTS - buf.length;
     function X(i) { return L + (i + off) * step; }
     function Y(v) { return T + ih - ih * Math.min(v, max) / max; }
-    var every = step * 6 >= 80 ? 6 : 12; // avoid overlapping time labels on narrow screens
+    var lp = Math.max(1, Math.round(30000 / POLL_MS)); // points per 30 s
+    var every = step * lp >= 80 ? lp : 2 * lp; // avoid overlapping time labels on narrow screens
     for (var k = POINTS - 1; k >= 0; k -= every) {
       var bi = k - off;
       var x = L + k * step;
@@ -381,8 +398,11 @@
     setText('uptime', d.uptime);
     setText('total-rx', fmtBps(d.totalRxBps));
     setText('total-tx', fmtBps(d.totalTxBps));
-    buf.push({ t: new Date(), total: d.totalRxBps, totalTx: d.totalTxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
-    if (buf.length > POINTS) { buf.shift(); }
+    var last = buf[buf.length - 1];
+    if (d.updatedAt && (!last || last.u !== d.updatedAt)) { // one point per router poll
+      buf.push({ u: d.updatedAt, t: new Date(d.updatedAt), total: d.totalRxBps, totalTx: d.totalTxBps, rx: d.wan ? d.wan.rxBps : null, tx: d.wan ? d.wan.txBps : null });
+      if (buf.length > POINTS) { buf.shift(); }
+    }
     var on = !!d.wan;
     ['wan-section', 'wan-status', 'wan-legend', 'wan-legend-tx', 'wan-chip'].forEach(function (id) { var e = $(id); if (e) { e.hidden = !on; } });
     if (on) {
@@ -534,9 +554,10 @@
   var page = document.body.getAttribute('data-page');
   if (!page) { return; }
   initClock();
-  poll('/api/dashboard', page === 'home' ? renderDashboard : renderPill);
-  if (page === 'network') { poll('/api/interfaces', renderInterfaces); poll('/api/network/history', renderNetHistory, 60000); }
-  if (page === 'clients') { poll('/api/clients', renderClients); }
+  var feeds = [['/api/dashboard', page === 'home' ? renderDashboard : renderPill]];
+  if (page === 'network') { feeds.push(['/api/interfaces', renderInterfaces]); poll('/api/network/history', renderNetHistory, 60000); }
+  if (page === 'clients') { feeds.push(['/api/clients', renderClients]); }
+  live(feeds);
   if (page === 'settings') { initSettings(); }
   if (page === 'system') { poll('/api/system/history', renderSystem, 60000); }
   var redraw = { home: drawChart, system: renderSystem, network: renderNetHistory }[page], rt;
