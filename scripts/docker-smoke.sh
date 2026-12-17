@@ -234,6 +234,142 @@ docker logs "$APP" 2>&1 | tail -5
 docker logs "$APP" 2>&1 | grep -qi shut || fail "no shutdown message in logs"
 pass "graceful shutdown"
 
+echo "== retention (RETENTION_CHECK_INTERVAL=1m)"
+retention_checks() {
+  mem() { docker stats --no-stream --format '{{.MemUsage}}' "$APP" 2>/dev/null || echo n/a; }
+  ret_lines() { docker logs "$APP" 2>&1 | grep '"retention check"' || true; }
+  # Seed state.json with data older than 30 days (container TZ is UTC: scratch image, no TZ).
+  # The WAN link-downs baseline is taken from the current state so the first poll adds no outage.
+  python3 - "$TMP" <<'PYR' || fail "seed state.json"
+import json,os,sys,time,datetime as dt
+d=sys.argv[1]; p=os.path.join(d,"state.json")
+try: cur=json.load(open(p))
+except Exception: cur={}
+ld=((cur.get("wanStatus") or {}).get("wan_eth1") or {}).get("linkDowns",1)
+now=int(time.time()); day=lambda n:(dt.datetime.now(dt.timezone.utc)+dt.timedelta(days=n)).strftime("%Y-%m-%d")
+iso=lambda u:dt.datetime.fromtimestamp(u,dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+al=lambda u,s:u-u%s
+b={"rx":1000,"tx":500}
+cd={"02:00:00:%02x:%02x:%02x"%(i>>16&255,i>>8&255,i&255):{day(-1-i%20):b} for i in range(3000)}
+cd["02:ee:00:00:00:01"]={day(-45):b}
+pt=lambda t:{"t":t,"n":1,"c":10,"m":1000,"d":1000}
+tp=lambda t:{"t":t,"ms":2000,"r":100,"x":50}
+st={"version":1,"settings":{"wanInterfaces":["wan_eth1"],"wirelessInterfaces":["ether3_ap"]},
+ "daily":{"wan_eth1":{day(-45):b,day(0):b},"old_iface":{day(-45):b}},
+ "lastCounters":{},
+ "clientDaily":cd,
+ "clientPorts":{"02:ee:00:00:00:01":{"port":"ether2","day":day(-45)},"02:00:00:00:00:00":{"port":"ether2","day":day(-1)}},
+ "resourceHistory":{"daily":{"step":300,"window":86400,"points":[pt(al(now,300))]},
+  "weekly":{"step":1800,"window":604800,"points":[pt(al(now,1800))]},
+  "monthly":{"step":7200,"window":2592000,"points":[pt(al(now-40*86400,7200)),pt(al(now,7200))]},
+  "memTotal":1000000,"diskTotal":1000000},
+ "trafficHistory":{"graphed":["old_if"],"ifaces":{"old_if":{
+  "daily":{"step":300,"window":86400,"points":[tp(al(now-35*86400,300))]},
+  "monthly":{"step":7200,"window":2592000,"points":[tp(al(now-36*86400,7200)),tp(al(now-35*86400,7200))]}}}},
+ "wanStatus":{"wan_eth1":{"online":True,"since":iso(now-39*86400),"lastDown":iso(now-40*86400),
+  "lastUp":iso(now-40*86400),"outages":7,"linkDowns":ld}}}
+json.dump(st,open(p,"w"))
+old=time.time()-40*86400
+open(os.path.join(d,"state.json.corrupt-1"),"w").write("{broken")
+os.utime(os.path.join(d,"state.json.corrupt-1"),(old,old))
+print("seeded: daily days",{k:sorted(v) for k,v in st["daily"].items()})
+print("seeded: clientDaily MACs",len(cd),"(3000 within 30 days + 1 at day -45), clientPorts",len(st["clientPorts"]))
+print("seeded: resource monthly t",[x["t"] for x in st["resourceHistory"]["monthly"]["points"]],"now",now)
+print("seeded: trafficHistory ifaces",list(st["trafficHistory"]["ifaces"]),"wan_eth1",st["wanStatus"]["wan_eth1"])
+print("seeded: state.json",os.path.getsize(p),"bytes; state.json.corrupt-1 mtime",iso(int(old)))
+PYR
+  chmod -R a+rwX "$TMP" 2>/dev/null || true
+  docker rm -f "$APP" >/dev/null
+  start=$(date +%s)
+  run_app -e RETENTION_CHECK_INTERVAL=1m
+  for i in $(seq 1 30); do curl -sf "$BASE/healthz" >/dev/null 2>&1 && break; sleep 1; done
+  echo "memory after start: $(mem)"
+
+  check_state() {
+    python3 - "$TMP" "$1" <<'PYC'
+import json,os,sys,time,datetime as dt
+d,final=sys.argv[1],sys.argv[2]=="final"
+try: s=json.load(open(os.path.join(d,"state.json")))
+except Exception as e:
+    if final: print("state.json unreadable:",e)
+    sys.exit(1)
+now=time.time(); cut=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=29)).strftime("%Y-%m-%d")
+lim=now-30*86400; bad=[]
+for m in ("daily","clientDaily"):
+    old=[(k,x) for k,v in (s.get(m) or {}).items() for x in v if x<cut]
+    if old: bad.append("%s old days %s"%(m,old[:3]))
+old=[k for k,v in (s.get("clientPorts") or {}).items() if v["day"]<cut]
+if old: bad.append("clientPorts old %s"%old[:3])
+rh=s.get("resourceHistory") or {}
+for n in ("daily","weekly","monthly"):
+    o=[p["t"] for p in rh.get(n,{}).get("points") or [] if p["t"]<lim]
+    if o: bad.append("resource %s old points %s"%(n,o))
+th=(s.get("trafficHistory") or {}).get("ifaces") or {}
+if "old_if" in th: bad.append("trafficHistory has old_if")
+for k,it in th.items():
+    for n in ("daily","monthly"):
+        o=[p["t"] for p in it[n]["points"] if p["t"]<lim]
+        if o: bad.append("traffic %s %s old points %s"%(k,n,o))
+w=(s.get("wanStatus") or {}).get("wan_eth1") or {}
+if w.get("outages")!=0: bad.append("wan_eth1 outages=%s"%w.get("outages"))
+if len(s.get("clientDaily") or {})>2048: bad.append("clientDaily has %d MACs"%len(s["clientDaily"]))
+if os.path.exists(os.path.join(d,"state.json.corrupt-1")): bad.append("state.json.corrupt-1 still present")
+if final or not bad:
+    print("state.json: daily",{k:sorted(v) for k,v in (s.get("daily") or {}).items()})
+    print("state.json: clientDaily MACs",len(s.get("clientDaily") or {}),"(cap 2048), clientPorts",len(s.get("clientPorts") or {}))
+    print("state.json: resource monthly t",[p["t"] for p in rh.get("monthly",{}).get("points") or []],"cutoff t",int(lim))
+    print("state.json: trafficHistory ifaces",sorted(th),"wan_eth1",w)
+    print("data dir:",sorted(os.listdir(d)))
+for b in bad: print("BAD:",b)
+sys.exit(1 if bad else 0)
+PYC
+  }
+  ok=
+  for i in $(seq 1 60); do
+    if [ -n "$(ret_lines)" ] && check_state poll >/dev/null 2>&1; then ok=1; break; fi
+    sleep 1
+  done
+  elapsed=$(( $(date +%s) - start ))
+  ret_lines
+  check_state final || true
+  [ -n "$ok" ] || { docker logs "$APP" 2>&1 | tail -20; fail "old data not deleted within 60s"; }
+  echo "deleted ${elapsed}s after container start"
+  [ "$elapsed" -le 60 ] || fail "deletion took ${elapsed}s"
+  pass "startup retention check: old days, points, old_if, WAN outages and corrupt-1 gone; clientDaily <= 2048 (${elapsed}s)"
+  echo "memory after startup check: $(mem)"
+
+  echo "-- periodic check: leftovers dropped while running"
+  python3 - "$TMP" <<'PYF'
+import os,sys,time
+d=sys.argv[1]; old=time.time()-40*86400
+for n,t in (("state.json.corrupt-2",old),("state-orphan.tmp",old),("state.json.corrupt-3",None)):
+    f=os.path.join(d,n); open(f,"w").write("x")
+    if t: os.utime(f,(t,t))
+    print("created",n,"mtime",time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(os.path.getmtime(f))))
+PYF
+  chmod a+rw "$TMP"/state.json.corrupt-* "$TMP"/state-orphan.tmp
+  n0=$(ret_lines | wc -l | tr -d ' ')
+  t0=$(date +%s)
+  gone=
+  for i in $(seq 1 75); do
+    if [ ! -e "$TMP/state.json.corrupt-2" ] && [ ! -e "$TMP/state-orphan.tmp" ]; then gone=1; break; fi
+    sleep 1
+  done
+  el=$(( $(date +%s) - t0 ))
+  ret_lines
+  n1=$(ret_lines | wc -l | tr -d ' ')
+  echo "data dir: $(ls "$TMP" | tr '\n' ' ')"
+  echo "retention check lines: before drop=$n0 now=$n1; leftovers gone after ${el}s"
+  [ -n "$gone" ] || fail "old leftovers not deleted within 75s"
+  [ -e "$TMP/state.json.corrupt-3" ] || fail "fresh state.json.corrupt-3 was deleted"
+  [ "$n1" -ge 2 ] && [ "$n1" -gt "$n0" ] || fail "deletion not by a later periodic retention check"
+  ret_lines | tail -1 | grep -q '"files":2' || fail "last retention check did not report files=2"
+  pass "periodic retention check deleted corrupt-2 and state-orphan.tmp after ${el}s, kept fresh corrupt-3"
+  echo "memory after periodic check: $(mem)"
+  rm -f "$TMP/state.json.corrupt-3"
+}
+retention_checks 2>&1 | tee "$PROOF/retention.log"
+
 echo "== https (DASHBOARD_HTTPS=true)"
 https_checks() {
   docker rm -f "$APP" >/dev/null
