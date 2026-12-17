@@ -23,6 +23,8 @@ type Config struct {
 	DataDir           string
 	PollInterval      time.Duration
 	PersistInterval   time.Duration
+	// RetentionCheckInterval is how often data older than 30 days is deleted.
+	RetentionCheckInterval time.Duration
 }
 
 func getenv(key, def string) string {
@@ -79,6 +81,7 @@ func Load() (Config, error) {
 	c.DashboardHTTPS = h
 	c.PollInterval = dur("POLL_INTERVAL", "5s")
 	c.PersistInterval = dur("PERSIST_INTERVAL", "30m")
+	c.RetentionCheckInterval = dur("RETENTION_CHECK_INTERVAL", "24h")
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)

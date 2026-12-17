@@ -13,7 +13,7 @@ var required = map[string]string{
 	"ROUTER_PASSWORD":    "routersecret-abc",
 }
 
-var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL", "DASHBOARD_HTTPS"}
+var optional = []string{"ROUTER_ADDRESS", "ROUTER_SCHEME", "ROUTER_INSECURE_TLS", "LISTEN_ADDR", "DATA_DIR", "POLL_INTERVAL", "PERSIST_INTERVAL", "DASHBOARD_HTTPS", "RETENTION_CHECK_INTERVAL"}
 
 func setEnv(t *testing.T, extra map[string]string, skip string) {
 	t.Helper()
@@ -41,7 +41,8 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.RouterAddress != "192.168.88.1" || c.RouterScheme != "http" || c.RouterInsecureTLS ||
 		c.ListenAddr != ":8080" || c.DataDir != "/data" ||
-		c.PollInterval != 5*time.Second || c.PersistInterval != 30*time.Minute || c.DashboardHTTPS {
+		c.PollInterval != 5*time.Second || c.PersistInterval != 30*time.Minute || c.DashboardHTTPS ||
+		c.RetentionCheckInterval != 24*time.Hour {
 		t.Fatalf("bad defaults: %+v", c)
 	}
 	if c.DashboardUser != "du" || c.RouterUser != "ru" {
@@ -103,6 +104,23 @@ func TestMissingRequired(t *testing.T) {
 				t.Fatalf("want error naming %s, got %v", k, err)
 			}
 		})
+	}
+}
+
+func TestRetentionCheckIntervalFromEnv(t *testing.T) {
+	setEnv(t, map[string]string{"RETENTION_CHECK_INTERVAL": "1m"}, "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RetentionCheckInterval != time.Minute {
+		t.Fatalf("RetentionCheckInterval = %v; want 1m", c.RetentionCheckInterval)
+	}
+	for _, v := range []string{"0s", "abc"} {
+		setEnv(t, map[string]string{"RETENTION_CHECK_INTERVAL": v}, "")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "RETENTION_CHECK_INTERVAL") {
+			t.Errorf("RETENTION_CHECK_INTERVAL=%q: want error naming it, got %v", v, err)
+		}
 	}
 }
 
