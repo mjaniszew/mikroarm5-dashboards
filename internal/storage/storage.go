@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -95,4 +97,40 @@ func Quarantine(dir string) (string, error) {
 		return "", fmt.Errorf("storage: quarantine: %w", err)
 	}
 	return dst, nil
+}
+
+// PruneOld deletes leftover quarantined (state.json.corrupt-*) and temporary
+// (state-*.tmp) files in dir last modified before before. state.json, other
+// files and directories are never touched. It returns the number of files
+// removed; a missing dir is not an error.
+func PruneOld(dir string, before time.Time) (int, error) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("storage: read dir: %w", err)
+	}
+	n := 0
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		leftover := strings.HasPrefix(name, fileName+".corrupt-") ||
+			(strings.HasPrefix(name, "state-") && strings.HasSuffix(name, ".tmp"))
+		if e.IsDir() || !leftover {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(before) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			errs = append(errs, fmt.Errorf("storage: prune: %w", err))
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }

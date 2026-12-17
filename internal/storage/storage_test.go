@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type state struct {
@@ -127,5 +128,59 @@ func TestQuarantine(t *testing.T) {
 	var s state
 	if err := Load(dir, &s); err != nil {
 		t.Errorf("load after quarantine: %v", err)
+	}
+}
+
+func TestPruneOld(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	recent := time.Now().Add(-time.Hour)
+	files := map[string]time.Time{
+		"state.json":           old,
+		"state.json.corrupt-1": old,
+		"state.json.corrupt-2": recent,
+		"state-abc.tmp":        old,
+		"state-def.tmp":        recent,
+		"tls/cert.pem":         old,
+		"other.txt":            old,
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "tls"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "state-x.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, "state-x.tmp"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for name, mt := range files {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := PruneOld(dir, time.Now().Add(-30*24*time.Hour))
+	if n != 2 || err != nil {
+		t.Fatalf("PruneOld = %d, %v; want 2, nil", n, err)
+	}
+	for _, name := range []string{"state.json", "state.json.corrupt-2", "state-def.tmp", "tls/cert.pem", "other.txt", "state-x.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"state.json.corrupt-1", "state-abc.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s still present (err=%v)", name, err)
+		}
+	}
+}
+
+func TestPruneOldMissingDir(t *testing.T) {
+	n, err := PruneOld(filepath.Join(t.TempDir(), "nope"), time.Now())
+	if n != 0 || err != nil {
+		t.Errorf("PruneOld = %d, %v; want 0, nil", n, err)
 	}
 }
