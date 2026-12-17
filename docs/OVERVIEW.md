@@ -12,7 +12,7 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - Connected clients tile: number of currently connected wired and wireless clients, linking to the Clients page
   - WAN status tile: shown only when WAN Interfaces List is defined, one entry per listed interface with Online/Offline/Unknown state; online shows uptime, last down and number of outages, offline shows reason, downtime, last up and number of outages, unknown means the interface is not found on the router
     - an interface is offline when it is disabled, its link is down (also PPPoE/LTE/VPN), its DHCP client has no lease, or all of its enabled IPv4 default routes are inactive (gateway unreachable, e.g. check-gateway failed); standby routes with higher distance do not count as failures
-    - outage history is kept per interface and saved to the data volume; outages are counted from when the app started tracking the interface, router reboots included
+    - outage history is kept per interface and saved to the data volume; outages are counted from when the app started tracking the interface, router reboots included, and only for 30 days: with no outage in the last 30 days last down shows "none in 30 days" and the count goes back to 0
 3. Network Dashboard page:
   - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
   - two graphs above the table, "Traffic · last 24 hours" and "Traffic · last 30 days", with IN and OUT lines per interface and a toggle button per interface in each graph header
@@ -35,6 +35,10 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
 8. Secured connection (optional):
   - env variable DASHBOARD_HTTPS (true/false, default false) switches the dashboards from http to https on the same port
   - with https on, a self-signed certificate is generated in memory on every start (nothing written to flash), unless the user provides own `cert.pem` and `key.pem` in the `tls` folder of the data volume, which are then used and never modified (expired or incomplete ones are ignored with a warning)
+9. Data retention:
+  - data older than 30 days is deleted; at start and then once a day (env variable RETENTION_CHECK_INTERVAL, default 24h) the app deletes older traffic, client, System and Network history and WAN outage history, saves the data volume right away when something was removed, and deletes leftover broken or temporary state files older than 30 days
+  - the check is skipped while the router clock is not set yet after a boot (before 2026), so no data is lost to a wrong date
+  - memory stays bounded too: 30-day client totals are kept for at most 2048 devices (least recently seen dropped first, currently connected ones never), and 30-day interface totals for at most 256 interfaces
 
 # Supported architectures / devices
 
