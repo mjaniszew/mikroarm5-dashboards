@@ -47,6 +47,10 @@ func (s *stubClient) GraphingInterfaces(context.Context) ([]routeros.GraphingRul
 	return nil, nil
 }
 func (s *stubClient) Identity(context.Context) (string, error) { return "hEXer", nil }
+func (s *stubClient) WAN(context.Context) (routeros.WANData, error) {
+	return routeros.WANData{}, nil
+}
+func (s *stubClient) Clock(context.Context) (*time.Location, error) { return time.UTC, nil }
 
 // Clients returns a wired laptop on ether2 and a phone behind the standalone
 // AP on ether3_ap, each with one connection whose byte counters grow per step.

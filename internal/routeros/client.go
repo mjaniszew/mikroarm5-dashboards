@@ -139,7 +139,7 @@ func (c *HTTPClient) Health(ctx context.Context) (Health, error) {
 // Interfaces implements Client.
 func (c *HTTPClient) Interfaces(ctx context.Context) ([]Interface, error) {
 	var list []map[string]string
-	if err := c.get(ctx, "/interface?.proplist=name,type,running,disabled,rx-byte,tx-byte", &list); err != nil {
+	if err := c.get(ctx, "/interface?.proplist=name,type,running,disabled,rx-byte,tx-byte,link-downs,last-link-up-time,last-link-down-time", &list); err != nil {
 		return nil, err
 	}
 	out := make([]Interface, 0, len(list))
@@ -152,10 +152,15 @@ func (c *HTTPClient) Interfaces(ctx context.Context) ([]Interface, error) {
 		if err != nil {
 			return nil, err
 		}
+		downs, err := parseUint(m, "link-downs")
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, Interface{
 			Name: m["name"], Type: m["type"],
 			Running: m["running"] == "true", Disabled: m["disabled"] == "true",
 			RxBytes: rx, TxBytes: tx,
+			LinkDowns: downs, LastLinkUp: m["last-link-up-time"], LastLinkDown: m["last-link-down-time"],
 		})
 	}
 	return out, nil
@@ -172,6 +177,90 @@ func (c *HTTPClient) GraphingInterfaces(ctx context.Context) ([]GraphingRule, er
 		out = append(out, GraphingRule{Interface: m["interface"], Disabled: m["disabled"] == "true"})
 	}
 	return out, nil
+}
+
+// WAN implements Client: IPv4 default routes and DHCP clients.
+func (c *HTTPClient) WAN(ctx context.Context) (WANData, error) {
+	var routes, dhcp []map[string]string
+	if err := c.get(ctx, "/ip/route?dst-address=0.0.0.0/0&.proplist=.id,gateway,immediate-gw,vrf-interface,routing-table,active,inactive,disabled", &routes); err != nil {
+		return WANData{}, err
+	}
+	if err := c.get(ctx, "/ip/dhcp-client?.proplist=interface,status,disabled", &dhcp); err != nil {
+		return WANData{}, err
+	}
+	d := WANData{Routes: make([]Route, 0, len(routes)), DHCPClients: make([]DHCPClient, 0, len(dhcp))}
+	for _, m := range routes {
+		d.Routes = append(d.Routes, Route{
+			ID: m[".id"], Gateway: m["gateway"], ImmediateGW: m["immediate-gw"],
+			VRFInterface: m["vrf-interface"], RoutingTable: m["routing-table"],
+			Active: m["active"] == "true", Inactive: m["inactive"] == "true", Disabled: m["disabled"] == "true",
+		})
+	}
+	for _, m := range dhcp {
+		d.DHCPClients = append(d.DHCPClients, DHCPClient{
+			Interface: m["interface"], Status: m["status"], Disabled: m["disabled"] == "true",
+		})
+	}
+	return d, nil
+}
+
+// Clock implements Client. gmt-offset is "+HH:MM"/"-HH:MM" or plain seconds.
+func (c *HTTPClient) Clock(ctx context.Context) (*time.Location, error) {
+	var m map[string]string
+	if err := c.get(ctx, "/system/clock?.proplist=gmt-offset", &m); err != nil {
+		return nil, err
+	}
+	off, err := parseGMTOffset(m["gmt-offset"])
+	if err != nil {
+		return nil, err
+	}
+	return time.FixedZone(formatOffset(off), off), nil
+}
+
+// parseGMTOffset returns the offset in seconds east of UTC.
+func parseGMTOffset(s string) (int, error) {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n, nil
+	}
+	bad := fmt.Errorf("routeros: bad gmt-offset %q", s)
+	if len(s) != 6 || (s[0] != '+' && s[0] != '-') || s[3] != ':' {
+		return 0, bad
+	}
+	h, err1 := strconv.ParseUint(s[1:3], 10, 8)
+	mi, err2 := strconv.ParseUint(s[4:6], 10, 8)
+	if err1 != nil || err2 != nil || h > 23 || mi > 59 {
+		return 0, bad
+	}
+	off := int(h)*3600 + int(mi)*60
+	if s[0] == '-' {
+		off = -off
+	}
+	return off, nil
+}
+
+// formatOffset renders seconds east of UTC as "+HH:MM".
+func formatOffset(off int) string {
+	sign := '+'
+	if off < 0 {
+		sign, off = '-', -off
+	}
+	return fmt.Sprintf("%c%02d:%02d", sign, off/3600, off%3600/60)
+}
+
+// ParseTime parses a RouterOS timestamp in loc: "2006-01-02 15:04:05"
+// (RouterOS 7.10+) or "jan/02/2006 15:04:05" (older, month case-insensitive).
+// It reports false for empty or unparseable input.
+func ParseTime(s string, loc *time.Location) (time.Time, bool) {
+	if s == "" {
+		return time.Time{}, false
+	}
+	// Go matches month names case-insensitively, so "Jan" accepts "dec".
+	for _, layout := range []string{time.DateTime, "Jan/02/2006 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Identity implements Client.

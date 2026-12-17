@@ -1,0 +1,1 @@
+[{".id":"*1","interface":"wan_eth1","status":"bound","disabled":"false","add-default-route":"no","name":"wan_client"},{".id":"*C","interface":"lte1","status":"bound","disabled":"false","add-default-route":"yes","name":"lte_client"}]

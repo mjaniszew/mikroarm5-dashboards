@@ -34,6 +34,24 @@ type stubClient struct {
 	rules      []routeros.GraphingRule
 	rulesErr   error
 	rulesCalls int
+	wan        routeros.WANData
+	wanErr     error
+	loc        *time.Location
+	clockErr   error
+}
+
+func (c *stubClient) WAN(context.Context) (routeros.WANData, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wan, c.wanErr
+}
+func (c *stubClient) Clock(context.Context) (*time.Location, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.loc == nil && c.clockErr == nil {
+		return time.UTC, nil
+	}
+	return c.loc, c.clockErr
 }
 
 func (c *stubClient) Resource(context.Context) (routeros.Resource, error) {

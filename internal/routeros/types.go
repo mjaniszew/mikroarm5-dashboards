@@ -30,14 +30,38 @@ type Health struct {
 	TemperatureC *float64 // nil when the device has no temperature sensor
 }
 
-// Interface holds /interface data.
+// Interface holds /interface data. LastLinkUp and LastLinkDown are the raw
+// router-local timestamps (see ParseTime); empty when never seen.
 type Interface struct {
-	Name     string
-	Type     string
-	Running  bool
-	Disabled bool
-	RxBytes  uint64
-	TxBytes  uint64
+	Name         string
+	Type         string
+	Running      bool
+	Disabled     bool
+	RxBytes      uint64
+	TxBytes      uint64
+	LinkDowns    uint64
+	LastLinkUp   string
+	LastLinkDown string
+}
+
+// Route is one IPv4 default route (/ip/route dst-address=0.0.0.0/0).
+// Inactive is true e.g. when check-gateway fails. Missing flags are false.
+type Route struct {
+	ID, Gateway, ImmediateGW, VRFInterface, RoutingTable string
+	Active, Inactive, Disabled                           bool
+}
+
+// DHCPClient is one /ip/dhcp-client row. Status is the raw RouterOS value
+// (e.g. "bound", "searching...").
+type DHCPClient struct {
+	Interface, Status string
+	Disabled          bool
+}
+
+// WANData is the raw material for the WAN status view.
+type WANData struct {
+	Routes      []Route
+	DHCPClients []DHCPClient
 }
 
 // GraphingRule is one /tool/graphing/interface row. Interface is a name or "all".
@@ -120,4 +144,7 @@ type Client interface {
 	GraphingInterfaces(ctx context.Context) ([]GraphingRule, error)
 	Identity(ctx context.Context) (string, error)
 	Clients(ctx context.Context) (ClientData, error)
+	WAN(ctx context.Context) (WANData, error)
+	// Clock returns the router's current UTC offset as a fixed zone.
+	Clock(ctx context.Context) (*time.Location, error)
 }

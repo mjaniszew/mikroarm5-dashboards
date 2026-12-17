@@ -44,6 +44,9 @@ func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.
 		"/rest/interface/wifi/registration-table": "wifi_reg.json",
 		"/rest/ip/firewall/connection":            "connection.json",
 		"/rest/tool/graphing/interface":           "graphing_interface.json",
+		"/rest/ip/route":                          "route.json",
+		"/rest/ip/dhcp-client":                    "dhcp_client.json",
+		"/rest/system/clock":                      "clock.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, ok := r.BasicAuth()
@@ -187,6 +190,15 @@ func TestInterfaces(t *testing.T) {
 	if by["lan_bridge"].Physical() || by["lo"].Physical() || by["vlan10"].Physical() {
 		t.Error("bridge/lo/vlan must not be physical")
 	}
+	if wan.LinkDowns != 1 || wan.LastLinkDown != "2026-12-17 03:09:19" || wan.LastLinkUp != "2026-12-17 03:09:38" {
+		t.Errorf("wan link fields = %+v", wan)
+	}
+	if e := by["ether3_ap"]; e.LinkDowns != 0 || e.LastLinkUp != "2026-12-11 18:52:27" || e.LastLinkDown != "" {
+		t.Errorf("ether3 link fields = %+v", e)
+	}
+	if s := by["sfp1"]; s.LastLinkUp != "" || s.LastLinkDown != "" || s.LinkDowns != 0 {
+		t.Errorf("sfp1 link fields = %+v", s)
+	}
 	if by["ether2_pihole"].TxBytes != 2489882 || !by["ether2_pihole"].Running || by["ether2_pihole"].Disabled {
 		t.Errorf("ether2 = %+v", by["ether2_pihole"])
 	}
@@ -283,7 +295,7 @@ func TestInterfacesRequestsProplist(t *testing.T) {
 	if _, err := New(srv.URL+"/rest", "u", "p", false).Interfaces(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if q != ".proplist=name,type,running,disabled,rx-byte,tx-byte" {
+	if q != ".proplist=name,type,running,disabled,rx-byte,tx-byte,link-downs,last-link-up-time,last-link-down-time" {
 		t.Errorf("query %q", q)
 	}
 }
@@ -338,5 +350,147 @@ func TestGraphingInterfacesError(t *testing.T) {
 	srv := fixtureServer(t, map[string]string{"/rest/tool/graphing/interface": "500|{}"})
 	if _, err := newClient(srv).GraphingInterfaces(context.Background()); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestInterfacesBadLinkDowns(t *testing.T) {
+	srv := fixtureServer(t, map[string]string{"/rest/interface": `[{"name":"x","link-downs":"many"}]`})
+	if _, err := newClient(srv).Interfaces(context.Background()); err == nil {
+		t.Fatal("expected error for bad link-downs")
+	}
+}
+
+func TestWAN(t *testing.T) {
+	queries := map[string]string{}
+	srv := fixtureServerRec(t, nil, func(r *http.Request) { queries[r.URL.Path] = r.URL.RawQuery })
+	d, err := newClient(srv).WAN(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoutes := []Route{
+		{ID: "*8000001E", Gateway: "1.1.1.1", ImmediateGW: "192.168.2.1%wan_eth1", RoutingTable: "main", Active: true},
+		{ID: "*8000001F", Gateway: "8.8.8.8", ImmediateGW: "192.168.2.1%wan_eth1", RoutingTable: "main"},
+		{ID: "*80000020", Gateway: "192.168.0.1", ImmediateGW: "192.168.0.1%lte1", VRFInterface: "lte1", RoutingTable: "main"},
+	}
+	if !reflect.DeepEqual(d.Routes, wantRoutes) {
+		t.Errorf("routes = %+v", d.Routes)
+	}
+	wantDHCP := []DHCPClient{{Interface: "wan_eth1", Status: "bound"}, {Interface: "lte1", Status: "bound"}}
+	if !reflect.DeepEqual(d.DHCPClients, wantDHCP) {
+		t.Errorf("dhcp = %+v", d.DHCPClients)
+	}
+	if q := queries["/rest/ip/route"]; q != "dst-address=0.0.0.0/0&.proplist=.id,gateway,immediate-gw,vrf-interface,routing-table,active,inactive,disabled" {
+		t.Errorf("route query %q", q)
+	}
+	if q := queries["/rest/ip/dhcp-client"]; q != ".proplist=interface,status,disabled" {
+		t.Errorf("dhcp-client query %q", q)
+	}
+}
+
+func TestWANFlags(t *testing.T) {
+	srv := fixtureServer(t, map[string]string{
+		"/rest/ip/route":       `[{".id":"*1","gateway":"1.1.1.1","inactive":"true","disabled":"true"}]`,
+		"/rest/ip/dhcp-client": `[{"interface":"lte1","status":"searching...","disabled":"true"}]`,
+	})
+	d, err := newClient(srv).WAN(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Routes) != 1 || d.Routes[0] != (Route{ID: "*1", Gateway: "1.1.1.1", Inactive: true, Disabled: true}) {
+		t.Errorf("routes = %+v", d.Routes)
+	}
+	if len(d.DHCPClients) != 1 || d.DHCPClients[0] != (DHCPClient{Interface: "lte1", Status: "searching...", Disabled: true}) {
+		t.Errorf("dhcp = %+v", d.DHCPClients)
+	}
+}
+
+func TestWANErrors(t *testing.T) {
+	for _, path := range []string{"/rest/ip/route", "/rest/ip/dhcp-client"} {
+		srv := fixtureServer(t, map[string]string{path: "500|{}"})
+		_, err := newClient(srv).WAN(context.Background())
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != 500 {
+			t.Errorf("%s: err = %v", path, err)
+		}
+	}
+}
+
+func TestClock(t *testing.T) {
+	var q string
+	srv := fixtureServerRec(t, nil, func(r *http.Request) {
+		if r.URL.Path == "/rest/system/clock" {
+			q = r.URL.RawQuery
+		}
+	})
+	loc, err := newClient(srv).Clock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, off := time.Date(2026, 12, 17, 0, 0, 0, 0, loc).Zone(); off != 3600 || name != "+01:00" {
+		t.Errorf("zone = %s %d", name, off)
+	}
+	if q != ".proplist=gmt-offset" {
+		t.Errorf("query %q", q)
+	}
+}
+
+func TestClockOffsets(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    int
+		wantErr bool
+	}{
+		{"+01:00", 3600, false},
+		{"-03:30", -12600, false},
+		{"+00:00", 0, false},
+		{"+05:45", 20700, false},
+		{"3600", 3600, false},
+		{"-12600", -12600, false},
+		{"0", 0, false},
+		{"", 0, true},
+		{"abc", 0, true},
+		{"+1:00", 0, true},
+		{"+01:60", 0, true},
+		{"01:00", 0, true},
+	}
+	for _, tt := range tests {
+		srv := fixtureServer(t, map[string]string{"/rest/system/clock": `{"gmt-offset":"` + tt.in + `"}`})
+		loc, err := newClient(srv).Clock(context.Background())
+		if (err != nil) != tt.wantErr {
+			t.Errorf("%q: err = %v", tt.in, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if _, off := time.Now().In(loc).Zone(); off != tt.want {
+			t.Errorf("%q: offset %d want %d", tt.in, off, tt.want)
+		}
+	}
+}
+
+func TestClockHTTPError(t *testing.T) {
+	srv := fixtureServer(t, map[string]string{"/rest/system/clock": "500|{}"})
+	if _, err := newClient(srv).Clock(context.Background()); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestParseTime(t *testing.T) {
+	loc := time.FixedZone("+01:00", 3600)
+	want := time.Date(2026, 12, 17, 3, 9, 19, 0, loc)
+	for _, in := range []string{"2026-12-17 03:09:19", "dec/17/2026 03:09:19", "Dec/17/2026 03:09:19", "DEC/17/2026 03:09:19"} {
+		got, ok := ParseTime(in, loc)
+		if !ok || !got.Equal(want) {
+			t.Errorf("ParseTime(%q) = %v %v", in, got, ok)
+		}
+		if _, off := got.Zone(); off != 3600 {
+			t.Errorf("ParseTime(%q) offset %d", in, off)
+		}
+	}
+	for _, in := range []string{"", "garbage", "2026-12-17", "foo/17/2026 03:09:19", "2026-13-17 03:09:19"} {
+		if got, ok := ParseTime(in, loc); ok {
+			t.Errorf("ParseTime(%q) = %v, want !ok", in, got)
+		}
 	}
 }
