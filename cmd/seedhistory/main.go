@@ -93,7 +93,8 @@ var seedIfaces = []struct {
 }
 
 // seedTraffic builds per-interface traffic of days ending at now, following
-// the daily cycle, with the same gap as seed.
+// the daily cycle with a few short bursts (for the peak graphs), with the
+// same gap as seed.
 func seedTraffic(now time.Time, days int, step time.Duration) *stats.TrafficHistory {
 	h := stats.NewTrafficHistory()
 	var names []string
@@ -103,13 +104,21 @@ func seedTraffic(now time.Time, days int, step time.Duration) *stats.TrafficHist
 	h.SetGraphed(names)
 	rnd := rand.New(rand.NewPCG(3, 4))
 	sec := step.Seconds()
+	burst := make([]time.Time, len(seedIfaces)) // end of the current burst
 	for t := now.Add(-time.Duration(days) * 24 * time.Hour); !t.After(now); t = t.Add(step) {
 		if inGap(t, now) {
 			continue
 		}
 		l := load(t)
-		for _, f := range seedIfaces {
+		for i, f := range seedIfaces {
+			// about 6 bursts a day of 1-5 min near the interface's max rate
+			if t.After(burst[i]) && rnd.Float64() < 6*sec/86400 {
+				burst[i] = t.Add(time.Duration(60+rnd.IntN(241)) * time.Second)
+			}
 			k := 0.05 + 0.95*l*(0.6+0.4*rnd.Float64())
+			if !t.After(burst[i]) {
+				k = 0.8 + 0.2*rnd.Float64()
+			}
 			h.Add(t, f.name, uint64(f.in*k*sec/8), uint64(f.out*k*sec/8), sec)
 		}
 	}

@@ -83,3 +83,51 @@ func TestSeedTraffic(t *testing.T) {
 		}
 	}
 }
+
+func TestSeedTrafficPeaks(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h := seedTraffic(now, 30, 5*time.Second)
+	for _, f := range seedIfaces {
+		it := h.Ifaces[f.name]
+		if len(it.DailyPeak.Points) != len(it.Daily.Points) || len(it.MonthlyPeak.Points) != len(it.Monthly.Points) {
+			t.Fatalf("%s: peak %d/%d, average %d/%d points", f.name, len(it.DailyPeak.Points), len(it.MonthlyPeak.Points), len(it.Daily.Points), len(it.Monthly.Points))
+		}
+		above := 0 // 5 min peaks well above the average: the seeded bursts
+		for i, p := range it.DailyPeak.Points {
+			a := it.Daily.Points[i]
+			avg := float64(a.Rx) * 8000 / float64(a.Ms)
+			if p.T != a.T || p.In == 0 || float64(p.In) > f.in*1.01 || float64(p.Out) > f.out*1.01 {
+				t.Fatalf("%s: peak %+v (max %v/%v)", f.name, p, f.in, f.out)
+			}
+			if float64(p.In) > 1.5*avg {
+				above++
+			}
+		}
+		if above == 0 {
+			t.Errorf("%s: no burst visible in the 24 h peak graph", f.name)
+		}
+		// a 2 h peak fully inside the 24 h window is the max of its 5 min peaks
+		checked := 0
+		for i, m := range it.MonthlyPeak.Points {
+			if m.T != it.Monthly.Points[i].T {
+				t.Fatalf("%s: monthly peak %+v vs average %+v", f.name, m, it.Monthly.Points[i])
+			}
+			if m.T <= it.DailyPeak.Points[0].T || m.T+7200 > now.Unix() {
+				continue
+			}
+			var in, out uint64
+			for _, p := range it.DailyPeak.Points {
+				if p.T >= m.T && p.T < m.T+7200 {
+					in, out = max(in, p.In), max(out, p.Out)
+				}
+			}
+			if m.In != in || m.Out != out {
+				t.Fatalf("%s: monthly peak %+v, want max %d/%d", f.name, m, in, out)
+			}
+			checked++
+		}
+		if checked < 10 {
+			t.Errorf("%s: only %d monthly peaks checked", f.name, checked)
+		}
+	}
+}
