@@ -260,8 +260,8 @@ func (h *TrafficHistory) clone() *TrafficHistory {
 	return out
 }
 
-// sanitize fixes loaded data like History.sanitize, drops nil entries and
-// points with impossible Ms, and normalises the selection (which drops data of names outside it).
+// sanitize fixes loaded data like History.sanitize, drops nil entries,
+// points with impossible Ms and broken peak data (see PeakSeries.sanitize), and normalises the selection (which drops data of names outside it).
 func (h *TrafficHistory) sanitize() {
 	if h.Ifaces == nil {
 		h.Ifaces = map[string]*IfaceTraffic{}
@@ -281,6 +281,11 @@ func (h *TrafficHistory) sanitize() {
 		}
 		fix(&it.Daily, dailyStep, dailyWindow)
 		fix(&it.Monthly, monthlyStep, monthlyWindow)
+		it.DailyPeak.sanitize(dailyStep, dailyWindow)
+		it.MonthlyPeak.sanitize(monthlyStep, monthlyWindow)
+		if !it.Open.valid(it.DailyPeak.Points) {
+			it.Open = nil
+		}
 	}
 	h.SetGraphed(h.Graphed)
 }

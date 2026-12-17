@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -146,4 +147,29 @@ func (o *PeakOpen) clone() *PeakOpen {
 	c := *o
 	c.In, c.Out = slices.Clone(o.In), slices.Clone(o.Out)
 	return &c
+}
+
+// sanitize fixes a loaded series: a wrong step/window resets it (files from
+// before the peak graphs load with empty peak series); misaligned, out of
+// order and out of window points are dropped like in the other series.
+func (s *PeakSeries) sanitize(step, window int64) {
+	if s.Step != step || s.Window != window {
+		*s = PeakSeries{Step: step, Window: window}
+		return
+	}
+	s.Points = clean(s.Points, step, window, func(PeakPoint) bool { return false })
+}
+
+// valid reports whether a loaded accumulator can continue: it belongs to the
+// last daily peak bucket and holds 1..peakTopK descending rates per direction,
+// no more than its sample count.
+func (o *PeakOpen) valid(daily []PeakPoint) bool {
+	if o == nil || len(daily) == 0 || o.T != daily[len(daily)-1].T || o.T%dailyStep != 0 {
+		return false
+	}
+	ok := func(s []uint64) bool {
+		return len(s) > 0 && len(s) <= peakTopK && len(s) <= int(o.N) &&
+			slices.IsSortedFunc(s, func(a, b uint64) int { return cmp.Compare(b, a) }) // descending
+	}
+	return ok(o.In) && ok(o.Out)
 }

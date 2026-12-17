@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -584,5 +585,108 @@ func TestSnapshotWANStatusIsCopy(t *testing.T) {
 	s.WAN.Status[0].Name = "x"
 	if st.Snapshot().WAN.Status[0].Name != "a" {
 		t.Fatal("WAN status aliased")
+	}
+}
+
+func TestSaveLoadPeakTraffic(t *testing.T) {
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: sampleTraffic()})
+	dir := t.TempDir()
+	if err := storage.Save(dir, st.Export()); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Persisted
+	if err := storage.Load(dir, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	st2 := NewState()
+	st2.Import(loaded)
+	got := st2.Export().TrafficHistory.Ifaces["wan_eth1"]
+	want := sampleTraffic().Ifaces["wan_eth1"]
+	if !reflect.DeepEqual(got.DailyPeak, want.DailyPeak) || !reflect.DeepEqual(got.MonthlyPeak, want.MonthlyPeak) || !reflect.DeepEqual(got.Open, want.Open) {
+		t.Fatalf("got %+v %+v %+v", got.DailyPeak, got.MonthlyPeak, got.Open)
+	}
+	if got.Open == nil || got.Open.N != 1 {
+		t.Fatalf("open %+v", got.Open)
+	}
+}
+
+func TestImportOldTrafficWithoutPeaks(t *testing.T) {
+	old := `{"version":1,"trafficHistory":{"graphed":["eth"],"ifaces":{"eth":{
+		"daily":{"step":300,"window":86400,"points":[{"t":1797156000,"ms":5000,"r":1000,"x":500}]},
+		"monthly":{"step":7200,"window":2592000,"points":[{"t":1797156000,"ms":5000,"r":1000,"x":500}]}}}}}`
+	var p Persisted
+	if err := json.Unmarshal([]byte(old), &p); err != nil {
+		t.Fatal(err)
+	}
+	st := NewState()
+	st.Import(p)
+	it := st.Export().TrafficHistory.Ifaces["eth"]
+	if len(it.Daily.Points) != 1 || len(it.Monthly.Points) != 1 {
+		t.Fatalf("average data must be kept: %+v", it)
+	}
+	if it.DailyPeak.Step != 300 || it.DailyPeak.Window != 86400 || len(it.DailyPeak.Points) != 0 ||
+		it.MonthlyPeak.Step != 7200 || it.MonthlyPeak.Window != 2592000 || len(it.MonthlyPeak.Points) != 0 || it.Open != nil {
+		t.Fatalf("peaks must start empty: %+v %+v %+v", it.DailyPeak, it.MonthlyPeak, it.Open)
+	}
+	// recording works after the import
+	st.mu.Lock()
+	st.p.TrafficHistory.Add(time.Unix(1797156005, 0), "eth", 1000, 1000, 5)
+	st.mu.Unlock()
+	if it := st.Export().TrafficHistory.Ifaces["eth"]; len(it.DailyPeak.Points) != 1 || len(it.MonthlyPeak.Points) != 1 {
+		t.Fatalf("%+v", it)
+	}
+}
+
+func TestImportSanitizesPeaks(t *testing.T) {
+	top := func(n int) []uint64 {
+		s := make([]uint64, n)
+		for i := range s {
+			s[i] = uint64(100 - i)
+		}
+		return s
+	}
+	mk := func(open *PeakOpen) *IfaceTraffic {
+		it := newIfaceTraffic()
+		it.Daily.Points = []TrafficPoint{{T: 600, Ms: 5000, Rx: 1}}
+		it.DailyPeak.Points = []PeakPoint{{T: 300, In: 1}, {T: 301, In: 1}, {T: 300, In: 2}, {T: 600, In: 3, Out: 4}}
+		it.MonthlyPeak.Points = []PeakPoint{{T: 0, In: 3}, {T: 7201, In: 3}}
+		it.Open = open
+		return it
+	}
+	cases := map[string]struct {
+		open *PeakOpen
+		keep bool
+	}{
+		"ok":          {&PeakOpen{T: 600, N: 20, In: top(16), Out: top(1)}, true},
+		"misaligned":  {&PeakOpen{T: 601, N: 1, In: top(1), Out: top(1)}, false},
+		"not last":    {&PeakOpen{T: 300, N: 1, In: top(1), Out: top(1)}, false},
+		"too many":    {&PeakOpen{T: 600, N: 20, In: top(17), Out: top(1)}, false},
+		"unsorted":    {&PeakOpen{T: 600, N: 2, In: []uint64{1, 2}, Out: top(2)}, false},
+		"n too small": {&PeakOpen{T: 600, N: 1, In: top(2), Out: top(2)}, false},
+		"empty":       {&PeakOpen{T: 600, N: 0}, false},
+	}
+	for name, c := range cases {
+		st := NewState()
+		st.Import(Persisted{TrafficHistory: &TrafficHistory{Graphed: []string{"a"}, Ifaces: map[string]*IfaceTraffic{"a": mk(c.open)}}})
+		a := st.Export().TrafficHistory.Ifaces["a"]
+		if !reflect.DeepEqual(a.DailyPeak.Points, []PeakPoint{{T: 300, In: 1}, {T: 600, In: 3, Out: 4}}) {
+			t.Fatalf("%s: daily %+v", name, a.DailyPeak.Points)
+		}
+		if !reflect.DeepEqual(a.MonthlyPeak.Points, []PeakPoint{{T: 0, In: 3}}) {
+			t.Fatalf("%s: monthly %+v", name, a.MonthlyPeak.Points)
+		}
+		if (a.Open != nil) != c.keep {
+			t.Fatalf("%s: open %+v", name, a.Open)
+		}
+	}
+	// wrong step/window resets the peak series only
+	it := mk(nil)
+	it.DailyPeak.Step, it.MonthlyPeak.Window = 60, 60
+	st := NewState()
+	st.Import(Persisted{TrafficHistory: &TrafficHistory{Graphed: []string{"a"}, Ifaces: map[string]*IfaceTraffic{"a": it}}})
+	a := st.Export().TrafficHistory.Ifaces["a"]
+	if a.DailyPeak.Step != 300 || len(a.DailyPeak.Points) != 0 || a.MonthlyPeak.Window != 2592000 || len(a.MonthlyPeak.Points) != 0 || len(a.Daily.Points) != 1 {
+		t.Fatalf("%+v", a)
 	}
 }
