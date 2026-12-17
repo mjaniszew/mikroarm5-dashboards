@@ -240,6 +240,8 @@ retention_checks() {
   ret_lines() { docker logs "$APP" 2>&1 | grep '"retention check"' || true; }
   # Seed state.json with data older than 30 days (container TZ is UTC: scratch image, no TZ).
   # The WAN link-downs baseline is taken from the current state so the first poll adds no outage.
+  # The previous container is removed first so it cannot persist over the seed.
+  docker rm -f "$APP" >/dev/null
   python3 - "$TMP" <<'PYR' || fail "seed state.json"
 import json,os,sys,time,datetime as dt
 d=sys.argv[1]; p=os.path.join(d,"state.json")
@@ -279,7 +281,6 @@ print("seeded: trafficHistory ifaces",list(st["trafficHistory"]["ifaces"]),"wan_
 print("seeded: state.json",os.path.getsize(p),"bytes; state.json.corrupt-1 mtime",iso(int(old)))
 PYR
   chmod -R a+rwX "$TMP" 2>/dev/null || true
-  docker rm -f "$APP" >/dev/null
   start=$(date +%s)
   run_app -e RETENTION_CHECK_INTERVAL=1m
   for i in $(seq 1 30); do curl -sf "$BASE/healthz" >/dev/null 2>&1 && break; sleep 1; done
@@ -349,10 +350,12 @@ for n,t in (("state.json.corrupt-2",old),("state-orphan.tmp",old),("state.json.c
 PYF
   chmod a+rw "$TMP"/state.json.corrupt-* "$TMP"/state-orphan.tmp
   n0=$(ret_lines | wc -l | tr -d ' ')
+  # The two files may be removed by one or by two checks: sum "files" of the later checks.
+  files_after() { ret_lines | tail -n "+$((n0 + 1))" | grep -o '"files":[0-9]*' | cut -d: -f2 | awk '{s+=$1} END {print s+0}'; }
   t0=$(date +%s)
   gone=
   for i in $(seq 1 75); do
-    if [ ! -e "$TMP/state.json.corrupt-2" ] && [ ! -e "$TMP/state-orphan.tmp" ]; then gone=1; break; fi
+    if [ ! -e "$TMP/state.json.corrupt-2" ] && [ ! -e "$TMP/state-orphan.tmp" ] && [ "$(files_after)" -ge 2 ]; then gone=1; break; fi
     sleep 1
   done
   el=$(( $(date +%s) - t0 ))
@@ -363,7 +366,9 @@ PYF
   [ -n "$gone" ] || fail "old leftovers not deleted within 75s"
   [ -e "$TMP/state.json.corrupt-3" ] || fail "fresh state.json.corrupt-3 was deleted"
   [ "$n1" -ge 2 ] && [ "$n1" -gt "$n0" ] || fail "deletion not by a later periodic retention check"
-  ret_lines | tail -1 | grep -q '"files":2' || fail "last retention check did not report files=2"
+  nf=$(files_after)
+  echo "files reported by checks after the drop: $nf"
+  [ "$nf" = 2 ] || fail "later retention checks reported files=$nf, want 2"
   pass "periodic retention check deleted corrupt-2 and state-orphan.tmp after ${el}s, kept fresh corrupt-3"
   echo "memory after periodic check: $(mem)"
   rm -f "$TMP/state.json.corrupt-3"
