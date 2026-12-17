@@ -56,6 +56,8 @@ func TestIntervalsFromEnv(t *testing.T) {
 	}{
 		{"2s", "30s", 2 * time.Second, 30 * time.Second},
 		{"", "1m30s", 5 * time.Second, 90 * time.Second},
+		{"1s", "", time.Second, 30 * time.Minute},
+		{"5s", "", 5 * time.Second, 30 * time.Minute},
 	} {
 		setEnv(t, map[string]string{"POLL_INTERVAL": tt.poll, "PERSIST_INTERVAL": tt.persist}, "")
 		c, err := Load()

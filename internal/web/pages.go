@@ -47,6 +47,7 @@ type pageData struct {
 	WAN      string
 	Wireless string
 	Error    string
+	PollMs   int64 // refresh interval for app.js, equal to POLL_INTERVAL
 }
 
 func (s *server) render(w http.ResponseWriter, status int, t *template.Template, name string, d any) {
@@ -61,7 +62,7 @@ func (s *server) render(w http.ResponseWriter, status int, t *template.Template,
 func (s *server) page(name, title string, fill func(*pageData)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sn := s.st.Snapshot()
-		d := &pageData{Title: title, Active: name, Identity: sn.Identity, HasWAN: sn.WAN != nil}
+		d := &pageData{Title: title, Active: name, Identity: sn.Identity, HasWAN: sn.WAN != nil, PollMs: s.poll.Milliseconds()}
 		if fill != nil {
 			fill(d)
 		}

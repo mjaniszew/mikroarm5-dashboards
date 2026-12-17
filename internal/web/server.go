@@ -23,21 +23,26 @@ type server struct {
 	pages      *pages
 	lim        *limiter
 	now        func() time.Time
+	poll       time.Duration // POLL_INTERVAL; also the UI refresh interval
 }
 
-// New builds the HTTP handler.
-func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger) http.Handler {
-	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay), time.Now)
+// New builds the HTTP handler. poll is the router polling interval; the
+// web UI refreshes at the same rate.
+func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, poll time.Duration) http.Handler {
+	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay), time.Now, poll)
 }
 
-func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter, now func() time.Time) http.Handler {
+func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter, now func() time.Time, poll time.Duration) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if now == nil {
 		now = time.Now
 	}
-	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim, now: now}
+	if poll <= 0 {
+		poll = 5 * time.Second
+	}
+	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim, now: now, poll: poll}
 	s.pages = loadPages()
 
 	mux := http.NewServeMux()
@@ -145,6 +150,9 @@ type dashboardJSON struct {
 	Stale        bool            `json:"stale"`
 	LastError    string          `json:"lastError"`
 	UpdatedAt    string          `json:"updatedAt"`
+	// NextRefreshMs is when the browser should fetch again so it lands just
+	// after the next poll of the router (see nextRefresh).
+	NextRefreshMs int64 `json:"nextRefreshMs"`
 }
 
 func nonNil(s []string) []string {
@@ -192,7 +200,30 @@ func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 
 func (s *server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, buildDashboard(s.st.Snapshot(), s.now()))
+	sn, now := s.st.Snapshot(), s.now()
+	d := buildDashboard(sn, now)
+	d.NextRefreshMs = nextRefresh(sn.UpdatedAt, now, s.poll).Milliseconds()
+	writeJSON(w, 200, d)
+}
+
+// nextRefresh returns how long the browser should wait before fetching
+// again. The collector stores a snapshot about every poll, so the next one is
+// expected at updated+poll; a small margin lets it land first. A late
+// snapshot (slow router) is retried after the margin; with no snapshot or a
+// stale one (router unreachable) the browser falls back to plain polling.
+func nextRefresh(updated, now time.Time, poll time.Duration) time.Duration {
+	margin := min(250*time.Millisecond, poll/4)
+	if updated.IsZero() {
+		return poll
+	}
+	age := now.Sub(updated)
+	switch {
+	case age < 0:
+		return poll + margin
+	case age > 2*poll:
+		return poll
+	}
+	return max(poll+margin-age, margin)
 }
 
 type historyJSON struct {

@@ -89,11 +89,17 @@ type env struct {
 	st      *stats.State
 	persist int
 	perr    error
+	poll    time.Duration // POLL_INTERVAL given to the handler
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{st: stats.NewState(), stub: &stubClient{}}
+	return newEnvPoll(t, 5*time.Second)
+}
+
+func newEnvPoll(t *testing.T, poll time.Duration) *env {
+	t.Helper()
+	e := &env{st: stats.NewState(), stub: &stubClient{}, poll: poll}
 	e.clk = time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
 	now := func() time.Time { return e.clk }
 	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -102,7 +108,7 @@ func newEnv(t *testing.T) *env {
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
 	e.now = e.clk
 	lim := newLimiter(func() time.Time { return e.now }, 0)
-	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now)
+	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now, poll)
 	return e
 }
 
@@ -188,7 +194,7 @@ func TestDashboardJSON(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 	m := decode(t, w).(map[string]any)
-	want := "board,clients,cpu,cpuCount,disk,identity,lastError,memory,stale,temperatureC,totalRxBps,totalTxBps,updatedAt,uptime,version,wan"
+	want := "board,clients,cpu,cpuCount,disk,identity,lastError,memory,nextRefreshMs,stale,temperatureC,totalRxBps,totalTxBps,updatedAt,uptime,version,wan"
 	if got := strings.Join(keys(m), ","); got != want {
 		t.Fatalf("keys %s", got)
 	}
@@ -909,7 +915,7 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 func TestNetworkHistoryEmptySeriesNotNull(t *testing.T) {
 	e := newEnv(t)
 	e.st = stats.NewState() // no ticks, no graphed interfaces
-	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk })
+	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll)
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c).Body.String()
 	if n := strings.Count(body, `"series":[]`); n != 2 {
@@ -929,6 +935,84 @@ func TestAppJSHasNetworkRenderer(t *testing.T) {
 	for _, want := range []string{".toggles", ".tog", ".sw.dash"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("app.css missing %s", want)
+		}
+	}
+}
+
+// Every page tells app.js the POLL_INTERVAL so the UI refreshes at the
+// same rate the backend polls the router.
+func TestPagesCarryPollInterval(t *testing.T) {
+	for _, tc := range []struct {
+		poll time.Duration
+		want string
+	}{
+		{5 * time.Second, `data-poll-ms="5000"`},
+		{time.Second, `data-poll-ms="1000"`},
+		{1500 * time.Millisecond, `data-poll-ms="1500"`},
+	} {
+		e := newEnvPoll(t, tc.poll)
+		c := e.login(t)
+		for _, p := range []string{"/", "/network", "/clients", "/system", "/settings"} {
+			body := e.do(httptest.NewRequest("GET", p, nil), c).Body.String()
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("poll %v %s: missing %s", tc.poll, p, tc.want)
+			}
+		}
+	}
+}
+
+func TestNextRefresh(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		poll    time.Duration
+		updated time.Time
+		now     time.Time
+		want    time.Duration
+	}{
+		{"5s fresh", 5 * time.Second, at, at, 5250 * ms},
+		{"5s mid", 5 * time.Second, at, at.Add(2 * time.Second), 3250 * ms},
+		{"5s due", 5 * time.Second, at, at.Add(5200 * ms), 250 * ms},
+		{"5s slow tick", 5 * time.Second, at, at.Add(7 * time.Second), 250 * ms},
+		{"5s stale", 5 * time.Second, at, at.Add(time.Minute), 5 * time.Second},
+		{"5s no data", 5 * time.Second, time.Time{}, at, 5 * time.Second},
+		{"5s future", 5 * time.Second, at.Add(time.Hour), at, 5250 * ms},
+		{"1s fresh", time.Second, at, at, 1250 * ms},
+		{"1s mid", time.Second, at, at.Add(400 * ms), 850 * ms},
+		{"1s due", time.Second, at, at.Add(1100 * ms), 250 * ms},
+		{"1s stale", time.Second, at, at.Add(10 * time.Second), time.Second},
+		{"1s no data", time.Second, time.Time{}, at, time.Second},
+		{"400ms fresh", 400 * ms, at, at, 500 * ms},
+	} {
+		if got := nextRefresh(tc.updated, tc.now, tc.poll); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// /api/dashboard tells the browser when the next snapshot is expected.
+func TestDashboardNextRefreshMs(t *testing.T) {
+	for _, tc := range []struct {
+		poll    time.Duration
+		advance time.Duration
+		want    float64
+	}{
+		{5 * time.Second, 0, 5250},
+		{5 * time.Second, 3 * time.Second, 2250},
+		{time.Second, 0, 1250},
+		{time.Second, 600 * time.Millisecond, 650},
+	} {
+		e := newEnvPoll(t, tc.poll)
+		c := e.login(t)
+		e.clk = e.clk.Add(tc.advance)
+		var d map[string]any
+		w := e.do(httptest.NewRequest("GET", "/api/dashboard", nil), c)
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		if got := d["nextRefreshMs"]; got != tc.want {
+			t.Errorf("poll %v +%v: nextRefreshMs %v want %v", tc.poll, tc.advance, got, tc.want)
 		}
 	}
 }
