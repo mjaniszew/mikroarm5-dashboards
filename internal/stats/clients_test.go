@@ -308,7 +308,7 @@ func TestUpdateClientPorts(t *testing.T) {
 		"AA:02": {Port: "ether4", Day: "2026-11-13"}, // exactly 30 days incl. today: kept
 		"AA:03": {Port: "ether4", Day: "2026-11-12"}, // older: pruned
 	}
-	updateClientPorts(ports, map[string]string{"AA:01": "ether3_ap", "AA:04": "ether5"}, "2026-12-12", "2026-11-13")
+	updateClientPorts(ports, map[string]string{"AA:01": "ether3_ap", "AA:04": "ether5"}, "2026-12-12", "2026-11-13", "2026-12-13")
 	want := map[string]PortSeen{
 		"AA:01": {Port: "ether3_ap", Day: "2026-12-12"},
 		"AA:02": {Port: "ether4", Day: "2026-11-13"},

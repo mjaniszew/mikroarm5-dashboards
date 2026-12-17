@@ -233,3 +233,54 @@ func TestRetentionWAN(t *testing.T) {
 		})
 	}
 }
+
+// futurePersisted has day keys at today, +1 (kept: TZ or day-boundary
+// slack), +2 and +40 (a clock jump) in all three day-keyed maps, relative to
+// d(0).
+func futurePersisted(d func(int) string) Persisted {
+	p := emptyPersisted()
+	p.Daily["ether1"] = map[string]Bytes{d(0): {Rx: 1}, d(1): {Rx: 1}, d(2): {Rx: 1}, d(40): {Rx: 1}}
+	p.Daily["jump"] = map[string]Bytes{d(40): {Rx: 1}}
+	p.ClientDaily["AA:01"] = map[string]Bytes{d(0): {Rx: 1}, d(1): {Rx: 1}, d(2): {Rx: 1}, d(40): {Rx: 1}}
+	p.ClientDaily["JJ:01"] = map[string]Bytes{d(40): {Rx: 1}}
+	p.ClientPorts["BB:01"] = PortSeen{Port: "ether2", Day: d(1)}
+	p.ClientPorts["CC:01"] = PortSeen{Port: "ether2", Day: d(2)}
+	p.ClientPorts["DD:01"] = PortSeen{Port: "ether2", Day: d(40)}
+	return p
+}
+
+// checkNoFutureDays asserts what futurePersisted leaves after pruning.
+func checkNoFutureDays(t *testing.T, p Persisted, d func(int) string) {
+	t.Helper()
+	want := map[string]Bytes{d(0): {Rx: 1}, d(1): {Rx: 1}}
+	if got := p.Daily["ether1"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("Daily[ether1] = %v, want %v", got, want)
+	}
+	if _, ok := p.Daily["jump"]; ok {
+		t.Error("Daily kept an interface with only future days")
+	}
+	if got := p.ClientDaily["AA:01"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("ClientDaily[AA:01] = %v, want %v", got, want)
+	}
+	if _, ok := p.ClientDaily["JJ:01"]; ok {
+		t.Error("ClientDaily kept a MAC with only future days")
+	}
+	if _, ok := p.ClientPorts["BB:01"]; !ok {
+		t.Error("ClientPorts dropped a port seen tomorrow")
+	}
+	for _, mac := range []string{"CC:01", "DD:01"} {
+		if _, ok := p.ClientPorts[mac]; ok {
+			t.Errorf("ClientPorts kept future-dated %s", mac)
+		}
+	}
+}
+
+func TestRetentionDropsFutureDays(t *testing.T) {
+	st := NewState()
+	st.Import(futurePersisted(dayAt))
+	// 2+1 days in Daily, 2+1 in ClientDaily, 2 ports.
+	if n := st.EnforceRetention(retentionNow); n != 8 {
+		t.Errorf("removed = %d, want 8", n)
+	}
+	checkNoFutureDays(t, st.Export(), dayAt)
+}

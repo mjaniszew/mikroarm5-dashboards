@@ -4,18 +4,19 @@ import "time"
 
 // EnforceRetention deletes history older than the retention period measured
 // against now, independent of polling: day buckets before the last keepDays
-// calendar days (the cutoff the poll path uses) and graph buckets outside
-// each series' window. WAN outage history is aged by ageWAN. It returns the
+// calendar days (the cutoff the poll path uses) or dated after tomorrow
+// (a clock jump), and graph buckets outside each series' window. WAN outage history is aged by ageWAN. It returns the
 // number of removed items (days, ports, buckets, expired traffic interfaces)
 // plus the number of changed WAN tracks.
 func (s *State) EnforceRetention(now time.Time) int {
 	now = now.Local()
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
+	latest := now.AddDate(0, 0, 1).Format(dayFormat)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := pruneDaily(s.p.Daily, cutoff)
-	n += pruneDaily(s.p.ClientDaily, cutoff)
-	n += pruneClientPorts(s.p.ClientPorts, cutoff)
+	n := pruneDaily(s.p.Daily, cutoff, latest)
+	n += pruneDaily(s.p.ClientDaily, cutoff, latest)
+	n += pruneClientPorts(s.p.ClientPorts, cutoff, latest)
 	u := now.Unix()
 	if h := s.p.ResourceHistory; h != nil {
 		for _, sr := range []*Series{&h.Daily, &h.Weekly, &h.Monthly} {

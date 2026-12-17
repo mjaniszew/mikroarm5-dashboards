@@ -1530,3 +1530,12 @@ func TestRunRetentionOnlyAtStartWithDailyInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// After a clock jump, day buckets dated after tomorrow are dropped by a poll.
+func TestTickDropsFutureDays(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	d := func(off int) string { return e.now.AddDate(0, 0, off).Format(dayFormat) }
+	e.st.Import(futurePersisted(d))
+	e.tick(t, 0)
+	checkNoFutureDays(t, e.st.Export(), d)
+}

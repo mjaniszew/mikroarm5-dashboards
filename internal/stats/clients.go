@@ -149,19 +149,20 @@ func leaseName(l routeros.Lease) string {
 }
 
 // updateClientPorts records the current bridge ports as seen today and drops
-// entries last seen before cutoff.
-func updateClientPorts(ports map[string]PortSeen, cur map[string]string, today, cutoff string) {
+// entries last seen before cutoff or after latest.
+func updateClientPorts(ports map[string]PortSeen, cur map[string]string, today, cutoff, latest string) {
 	for mac, p := range cur {
 		ports[mac] = PortSeen{Port: p, Day: today}
 	}
-	pruneClientPorts(ports, cutoff)
+	pruneClientPorts(ports, cutoff, latest)
 }
 
-// pruneClientPorts drops ports last seen before cutoff and returns how many.
-func pruneClientPorts(ports map[string]PortSeen, cutoff string) int {
+// pruneClientPorts drops ports last seen before cutoff or after latest
+// (future-dated after a clock jump) and returns how many.
+func pruneClientPorts(ports map[string]PortSeen, cutoff, latest string) int {
 	n := 0
 	for mac, p := range ports {
-		if p.Day < cutoff {
+		if p.Day < cutoff || p.Day > latest {
 			delete(ports, mac)
 			n++
 		}
@@ -273,11 +274,11 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 // clients' daily buckets and stores the client views in the snapshot. The
 // first fetch after start and the first after a router reboot are baseline
 // only. Must be called with c.st.mu held.
-func (c *Collector) applyClients(now time.Time, cutoff string, cd routeros.ClientData, bridges []string) {
+func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd routeros.ClientData, bridges []string) {
 	st := c.st
-	pruneClientPorts(st.p.ClientPorts, cutoff) // an expired port is not used
+	pruneClientPorts(st.p.ClientPorts, cutoff, latest) // an expired port is not used
 	rows, ports := mergeClients(cd, st.p.Settings.WirelessInterfaces, bridges, st.p.ClientPorts)
-	updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff)
+	updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff, latest)
 	ipToMAC := make(map[string]string, len(rows))
 	for _, r := range rows {
 		ipToMAC[r.IP] = r.MAC
@@ -297,7 +298,7 @@ func (c *Collector) applyClients(now time.Time, cutoff string, cd routeros.Clien
 		d.Tx += b.Tx
 		days[today] = d
 	}
-	pruneDaily(st.p.ClientDaily, cutoff)
+	pruneDaily(st.p.ClientDaily, cutoff, latest)
 
 	var elapsed float64
 	if !baseline {

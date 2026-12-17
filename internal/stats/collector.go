@@ -214,6 +214,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	now := c.now().Local()
 	today := now.Format(dayFormat)
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
+	latest := now.AddDate(0, 0, 1).Format(dayFormat) // allows a TZ or day-boundary skew
 
 	var elapsed float64
 	if !c.prevTick.IsZero() {
@@ -331,7 +332,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	st.p.CountersAt = now
 
 	// prune old buckets (history of vanished interfaces is kept until it ages out)
-	pruneDaily(st.p.Daily, cutoff)
+	pruneDaily(st.p.Daily, cutoff, latest)
 
 	var totalRx, totalTx float64
 	for i := range views {
@@ -384,7 +385,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 		st.snap.Clients, st.snap.ClientsAt = prev.Clients, prev.ClientsAt
 		st.snap.ClientsError = cErr.Error()
 	} else {
-		c.applyClients(now, cutoff, cd, bridges)
+		c.applyClients(now, cutoff, latest, cd, bridges)
 	}
 	c.prevTick = now
 	c.prevUptime = res.Uptime
@@ -456,13 +457,14 @@ func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []router
 	return out
 }
 
-// pruneDaily deletes days before cutoff and keys left without days. It
-// returns the number of days deleted.
-func pruneDaily(m map[string]map[string]Bytes, cutoff string) int {
+// pruneDaily deletes days before cutoff or after latest (future-dated after a
+// clock jump) and keys left without days. It returns the number of days
+// deleted.
+func pruneDaily(m map[string]map[string]Bytes, cutoff, latest string) int {
 	n := 0
 	for k, days := range m {
 		for d := range days {
-			if d < cutoff {
+			if d < cutoff || d > latest {
 				delete(days, d)
 				n++
 			}
