@@ -217,21 +217,28 @@ func (c *HTTPClient) Clock(ctx context.Context) (*time.Location, error) {
 	return time.FixedZone(formatOffset(off), off), nil
 }
 
-// parseGMTOffset returns the offset in seconds east of UTC.
+// maxOffset bounds real-world UTC offsets (UTC+14:00 / UTC-12:00).
+const maxOffset = 14 * 3600
+
+// parseGMTOffset returns the offset in seconds east of UTC, within
+// ±maxOffset.
 func parseGMTOffset(s string) (int, error) {
+	bad := fmt.Errorf("routeros: bad gmt-offset %q", s)
 	if n, err := strconv.Atoi(s); err == nil {
+		if n < -maxOffset || n > maxOffset {
+			return 0, bad
+		}
 		return n, nil
 	}
-	bad := fmt.Errorf("routeros: bad gmt-offset %q", s)
 	if len(s) != 6 || (s[0] != '+' && s[0] != '-') || s[3] != ':' {
 		return 0, bad
 	}
 	h, err1 := strconv.ParseUint(s[1:3], 10, 8)
 	mi, err2 := strconv.ParseUint(s[4:6], 10, 8)
-	if err1 != nil || err2 != nil || h > 23 || mi > 59 {
+	off := int(h)*3600 + int(mi)*60
+	if err1 != nil || err2 != nil || mi > 59 || off > maxOffset {
 		return 0, bad
 	}
-	off := int(h)*3600 + int(mi)*60
 	if s[0] == '-' {
 		off = -off
 	}

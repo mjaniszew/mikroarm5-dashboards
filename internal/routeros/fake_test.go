@@ -281,7 +281,7 @@ func TestFakeWANAndClock(t *testing.T) {
 func TestFakeSetLink(t *testing.T) {
 	f := fake.New()
 	at := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC) // 03:30:00 at +01:00
-	f.Now = func() time.Time { return at }
+	f.SetNow(func() time.Time { return at })
 	c := fakeClient(t, f)
 
 	f.SetLink("wan_eth1", false)
@@ -335,8 +335,32 @@ func TestFakeSetRouteInactiveAndDHCPStatus(t *testing.T) {
 	}
 
 	f.SetDHCPStatus("lte1", "bound")
-	d, _ := c.WAN(ctx)
+	d, err := c.WAN(ctx)
+	if err != nil || len(d.DHCPClients) != 2 {
+		t.Fatalf("dhcp = %+v %v", d.DHCPClients, err)
+	}
 	if d.DHCPClients[1] != (routeros.DHCPClient{Interface: "lte1", Status: "bound"}) {
 		t.Errorf("dhcp = %+v", d.DHCPClients)
+	}
+}
+
+func TestFakeClockUsesNow(t *testing.T) {
+	f := fake.New()
+	f.SetNow(func() time.Time { return time.Date(2026, 12, 17, 2, 13, 45, 0, time.UTC) })
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/rest/system/clock", nil)
+	req.SetBasicAuth("admin", "admin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var m map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	if m["date"] != "2026-12-17" || m["time"] != "03:13:45" || m["gmt-offset"] != "+01:00" {
+		t.Errorf("clock = %v", m)
 	}
 }

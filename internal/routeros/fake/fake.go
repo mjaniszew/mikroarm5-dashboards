@@ -37,8 +37,6 @@ type dhcpClient struct{ iface, status string }
 // zone is the fake router's local time zone (Europe/Warsaw in winter).
 var zone = time.FixedZone("+01:00", 3600)
 
-const timeLayout = "2006-01-02 15:04:05"
-
 // Resource is the fake /system/resource state.
 type Resource struct {
 	CPULoad, CPUCount                    int
@@ -153,9 +151,23 @@ type Router struct {
 	nextConn int
 	routes   []route
 	dhcp     []dhcpClient
+	nowFn    func() time.Time // nil means time.Now
+}
 
-	// Now is the clock used for link events; nil means time.Now.
-	Now func() time.Time
+// SetNow sets the clock used for link events and /system/clock; nil
+// restores time.Now.
+func (r *Router) SetNow(fn func() time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nowFn = fn
+}
+
+// now returns the current fake router-local time. Callers hold r.mu.
+func (r *Router) now() time.Time {
+	if r.nowFn != nil {
+		return r.nowFn().In(zone)
+	}
+	return time.Now().In(zone)
 }
 
 // New returns a Router with data resembling a real hEX S.
@@ -236,17 +248,13 @@ func (r *Router) AddTraffic(name string, rx, tx uint64) {
 func (r *Router) SetLink(name string, running bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
 	for i := range r.ifaces {
 		f := &r.ifaces[i]
 		if f.Name != name || f.Running == running {
 			continue
 		}
 		f.Running = running
-		ts := now().In(zone).Format(timeLayout)
+		ts := r.now().Format(time.DateTime)
 		if running {
 			f.LastUp = ts
 		} else {
@@ -431,7 +439,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		body = list
 	case "/rest/system/clock":
-		now := time.Now().In(zone)
+		now := r.now()
 		body = map[string]string{
 			"date": now.Format(time.DateOnly), "time": now.Format(time.TimeOnly), "gmt-offset": "+01:00",
 			"dst-active": "false", "time-zone-autodetect": "true", "time-zone-name": "Europe/Warsaw",

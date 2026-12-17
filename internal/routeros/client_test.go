@@ -452,6 +452,15 @@ func TestClockOffsets(t *testing.T) {
 		{"+1:00", 0, true},
 		{"+01:60", 0, true},
 		{"01:00", 0, true},
+		{"+14:00", 50400, false},
+		{"-12:00", -43200, false},
+		{"+14:30", 0, true},
+		{"+23:00", 0, true},
+		{"50400", 50400, false},
+		{"-50400", -50400, false},
+		{"50401", 0, true},
+		{"999999", 0, true},
+		{"-999999", 0, true},
 	}
 	for _, tt := range tests {
 		srv := fixtureServer(t, map[string]string{"/rest/system/clock": `{"gmt-offset":"` + tt.in + `"}`})
