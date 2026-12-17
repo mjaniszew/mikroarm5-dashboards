@@ -92,6 +92,28 @@ import json,sys
 d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("wan") is not None else 1)
 PY
 pass "dashboard wan non-null"
+
+echo "== wan status"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H 'Content-Type: application/json' -d '{"wanInterfaces":"wan_eth1,lte1,nope"}' "$BASE/api/settings")
+[ "$code" = 200 ] || fail "POST wan list settings $code"
+sleep 4
+curl -sf -b "$JAR" "$BASE/api/dashboard" > "$TMP/dashw.json" || fail "dashboard request (wan status)"
+python3 -m json.tool < "$TMP/dashw.json" > "$PROOF/dashboard-wan-status-smoke.json"
+python3 - "$TMP/dashw.json" <<'PYW' || { cat "$PROOF/dashboard-wan-status-smoke.json"; fail "wan status checks"; }
+import json,sys
+st=(json.load(open(sys.argv[1])).get("wan") or {}).get("status") or []
+got=[(s.get("name"),s.get("state"),s.get("reason","")) for s in st]
+want=[("wan_eth1","online",""),("lte1","offline","link down"),("nope","unknown","not found")]
+print("wan.status:",got)
+ok=got==want
+for s in st:
+    ok=ok and all(k in s for k in ("name","state","reason","since","forSec","lastDown","lastUp","outages"))
+    ok=ok and type(s["outages"]) is int
+sys.exit(0 if ok else 1)
+PYW
+pass "wan.status = wan_eth1 online, lte1 offline (link down), nope unknown (not found); keys present, outages int"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H 'Content-Type: application/json' -d '{"wanInterfaces":"wan_eth1"}' "$BASE/api/settings")
+[ "$code" = 200 ] || fail "POST restore wan list $code"
 curl -sf -b "$JAR" "$BASE/api/settings" | pretty > "$PROOF/settings.json"
 
 echo "== clients"
