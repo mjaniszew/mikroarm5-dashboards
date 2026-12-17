@@ -1,0 +1,60 @@
+package stats
+
+import (
+	"cmp"
+	"slices"
+)
+
+// Count caps for the maps whose keys come and go with the network: rotating
+// or private Wi-Fi MACs and dynamic per-session interfaces would otherwise
+// grow them without bound within the 30-day window (about 3 KB per MAC).
+// Variables so tests can lower them.
+var (
+	maxClientMACs  = 2048 // ClientDaily
+	maxClientPorts = 4096 // ClientPorts
+	maxDailyIfaces = 256  // Daily
+)
+
+// capDaily evicts the keys of m with the oldest last-seen day (ties by key)
+// until at most n are left, never evicting a key for which keep (if not nil)
+// is true; m may then stay above n by the number of kept keys. It does no
+// work when len(m) <= n and returns the number of keys evicted.
+func capDaily(m map[string]map[string]Bytes, n int, keep func(string) bool) int {
+	return capBy(m, n, keep, func(days map[string]Bytes) string {
+		last := ""
+		for d := range days {
+			last = max(last, d)
+		}
+		return last
+	})
+}
+
+// capPorts is capDaily for the remembered client ports, by their Day.
+func capPorts(m map[string]PortSeen, n int, keep func(string) bool) int {
+	return capBy(m, n, keep, func(p PortSeen) string { return p.Day })
+}
+
+func capBy[V any](m map[string]V, n int, keep func(string) bool, lastSeen func(V) string) int {
+	if len(m) <= n {
+		return 0
+	}
+	type cand struct{ key, last string }
+	cands := make([]cand, 0, len(m))
+	for k, v := range m {
+		if keep == nil || !keep(k) {
+			cands = append(cands, cand{k, lastSeen(v)})
+		}
+	}
+	slices.SortFunc(cands, func(a, b cand) int {
+		return cmp.Or(cmp.Compare(a.last, b.last), cmp.Compare(a.key, b.key))
+	})
+	evicted := 0
+	for _, c := range cands {
+		if len(m) <= n {
+			break
+		}
+		delete(m, c.key)
+		evicted++
+	}
+	return evicted
+}

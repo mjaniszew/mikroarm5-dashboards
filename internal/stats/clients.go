@@ -299,6 +299,17 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 		days[today] = d
 	}
 	pruneDaily(st.p.ClientDaily, cutoff, latest)
+	// the caps never evict current clients (rows) or current bridge hosts
+	current := make(map[string]bool, len(rows)+len(ports))
+	for _, r := range rows {
+		current[r.MAC] = true
+	}
+	for mac := range ports {
+		current[mac] = true
+	}
+	isCurrent := func(mac string) bool { return current[mac] }
+	capDaily(st.p.ClientDaily, maxClientMACs, isCurrent)
+	capPorts(st.p.ClientPorts, maxClientPorts, isCurrent)
 
 	var elapsed float64
 	if !baseline {

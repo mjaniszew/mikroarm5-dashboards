@@ -333,6 +333,7 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 
 	// prune old buckets (history of vanished interfaces is kept until it ages out)
 	pruneDaily(st.p.Daily, cutoff, latest)
+	capDaily(st.p.Daily, maxDailyIfaces, func(name string) bool { return inPoll[name] })
 
 	var totalRx, totalTx float64
 	for i := range views {

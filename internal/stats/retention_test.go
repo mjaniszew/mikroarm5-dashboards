@@ -284,3 +284,34 @@ func TestRetentionDropsFutureDays(t *testing.T) {
 	}
 	checkNoFutureDays(t, st.Export(), dayAt)
 }
+
+// A loaded oversized file is trimmed to the caps at start, oldest last-seen
+// first.
+func TestRetentionCapsOversizedMaps(t *testing.T) {
+	lowerCap(t, &maxClientMACs, 3)
+	lowerCap(t, &maxClientPorts, 2)
+	lowerCap(t, &maxDailyIfaces, 1)
+	imp := emptyPersisted()
+	for i, k := range []string{"m1", "m2", "m3", "m4", "m5"} {
+		imp.ClientDaily[k] = map[string]Bytes{dayAt(-i): {Rx: 1}}
+		imp.ClientPorts[k] = PortSeen{Port: "ether2", Day: dayAt(-i)}
+	}
+	imp.Daily["ether1"] = map[string]Bytes{dayAt(0): {Rx: 1}}
+	imp.Daily["ppp1"] = map[string]Bytes{dayAt(-3): {Rx: 1}}
+	st := NewState()
+	st.Import(imp)
+	// 2 MACs, 3 ports, 1 interface
+	if n := st.EnforceRetention(retentionNow); n != 6 {
+		t.Errorf("removed = %d, want 6", n)
+	}
+	p := st.Export()
+	if got := keysOf(p.ClientDaily); !reflect.DeepEqual(got, []string{"m1", "m2", "m3"}) {
+		t.Errorf("ClientDaily keys = %v", got)
+	}
+	if got := keysOf(p.ClientPorts); !reflect.DeepEqual(got, []string{"m1", "m2"}) {
+		t.Errorf("ClientPorts keys = %v", got)
+	}
+	if got := keysOf(p.Daily); !reflect.DeepEqual(got, []string{"ether1"}) {
+		t.Errorf("Daily keys = %v", got)
+	}
+}
