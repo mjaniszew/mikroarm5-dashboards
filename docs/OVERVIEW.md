@@ -10,6 +10,9 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - Basic Hardware informations: CPU usage, Memory usage, disk usage, device temperature
   - Basic Network informations: Current IN and OUT summarized from all interfaces, current IN and OUT data summarized from interfaces that are on WAN Interfaces List, if WAN Interfaces List is not defined then nothign is displayed for this section
   - Connected clients tile: number of currently connected wired and wireless clients, linking to the Clients page
+  - WAN status tile: shown only when WAN Interfaces List is defined, one entry per listed interface with Online/Offline/Unknown state; online shows uptime, last down and number of outages, offline shows reason, downtime, last up and number of outages, unknown means the interface is not found on the router
+    - an interface is offline when it is disabled, its link is down (also PPPoE/LTE/VPN), its DHCP client has no lease, or all of its enabled IPv4 default routes are inactive (gateway unreachable, e.g. check-gateway failed); standby routes with higher distance do not count as failures
+    - outage history is kept per interface and saved to the data volume; outages are counted from when the app started tracking the interface, router reboots included
 3. Network Dashboard page:
   - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
   - two graphs above the table, "Traffic · last 24 hours" and "Traffic · last 30 days", with IN and OUT lines per interface and a toggle button per interface in each graph header
