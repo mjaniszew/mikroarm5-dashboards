@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ type WANTrack struct {
 	Online    bool      `json:"online"`
 	Since     time.Time `json:"since"`             // start of current state
 	LastDown  time.Time `json:"lastDown,omitzero"` // start of most recent outage
-	LastUp    time.Time `json:"lastUp,omitzero"`   // last moment seen online (end of last up period)
+	LastUp    time.Time `json:"lastUp,omitzero"`   // last moment seen online: router link-down time, else the last poll that saw it up
 	Outages   int       `json:"outages"`           // cumulative count since tracking started
 	LinkDowns uint64    `json:"linkDowns"`         // router link-downs counter at last poll
 }
@@ -133,24 +134,28 @@ func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTr
 	if o.LinkDown.After(now) {
 		o.LinkDown = now
 	}
-	or := func(t, def time.Time) time.Time {
-		if t.IsZero() {
-			return def
-		}
-		return t
-	}
 	linkCause := o.Reason == ReasonLinkDown || o.Reason == ReasonDisabled
-	var delta uint64 // link-downs since last poll; 0 after a counter reset
-	if prev != nil && o.LinkDowns >= prev.LinkDowns {
+	// delta = link-downs since the last poll. After a reboot the counter
+	// restarted from zero, so all of it is new; any other decrease is
+	// treated as a reset and only re-baselines.
+	var delta uint64
+	switch {
+	case !rebootAt.IsZero():
+		delta = o.LinkDowns
+	case prev != nil && o.LinkDowns >= prev.LinkDowns:
 		delta = o.LinkDowns - prev.LinkDowns
 	}
 	var t WANTrack
 	switch {
 	case prev == nil:
+		// Seed from the router counter. A link-caused (incl. disabled)
+		// outage is already in that counter, so it is not counted again;
+		// a later online→disabled transition does count as an outage.
 		t = WANTrack{Outages: int(o.LinkDowns), LastDown: o.LinkDown}
 		switch {
 		case o.Online:
-			t.Since = or(o.LinkUp, now)
+			t.Since = cmp.Or(o.LinkUp, now)
+			t.LastUp = o.LinkDown
 		case linkCause && !o.LinkDown.IsZero():
 			t.Since, t.LastUp, t.LastDown = o.LinkDown, o.LinkDown, o.LinkDown
 		default:
@@ -163,7 +168,7 @@ func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTr
 		t = *prev
 		switch {
 		case !rebootAt.IsZero():
-			t.Outages++
+			t.Outages += 1 + int(delta) // the reboot itself plus post-boot flaps
 			t.LastDown, t.LastUp = rebootAt, rebootAt
 			t.Since = now
 			if o.LinkUp.After(rebootAt) {
@@ -171,9 +176,15 @@ func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTr
 			}
 		case delta > 0:
 			t.Outages += int(delta)
-			t.LastDown = or(o.LinkDown, now)
+			t.LastDown = now
+			if !o.LinkDown.IsZero() && (prevPoll.IsZero() || o.LinkDown.After(prevPoll)) {
+				t.LastDown = o.LinkDown
+			}
 			t.LastUp = t.LastDown
-			t.Since = or(o.LinkUp, now)
+			t.Since = now
+			if !o.LinkUp.IsZero() && !o.LinkUp.Before(t.LastDown) {
+				t.Since = o.LinkUp
+			}
 		}
 	case prev.Online:
 		t = *prev
@@ -186,6 +197,11 @@ func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTr
 			start = rebootAt
 		}
 		t.Since, t.LastDown, t.LastUp = start, start, start
+		if start.Equal(now) && !prevPoll.IsZero() {
+			// Detected only by polling: the last poll is the last time
+			// it was seen online.
+			t.LastUp = prevPoll
+		}
 	case o.Online:
 		t = *prev
 		t.Since = now
