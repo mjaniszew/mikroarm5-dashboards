@@ -37,7 +37,7 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - with https on, a self-signed certificate is generated in memory on every start (nothing written to flash), unless the user provides own `cert.pem` and `key.pem` in the `tls` folder of the data volume, which are then used and never modified (expired or incomplete ones are ignored with a warning)
 9. Data retention:
   - data older than 30 days is deleted; at start and then once a day (env variable RETENTION_CHECK_INTERVAL, default 24h) the app deletes older traffic, client, System and Network history and WAN outage history, saves the data volume right away when something was removed, and deletes leftover broken or temporary state files older than 30 days
-  - the check is skipped while the router clock is not set yet after a boot (before 2026), so no data is lost to a wrong date
+  - while the router clock is not set yet after a boot (before 2026) the check is skipped and nothing is recorded at the wrong date: stored history and totals are kept, live values are still shown, but traffic and samples from those polls are not added to the history or 30-day totals
   - memory stays bounded too: 30-day client totals are kept for at most 2048 devices (least recently seen dropped first, currently connected ones never), and 30-day interface totals for at most 256 interfaces
 
 # Supported architectures / devices
