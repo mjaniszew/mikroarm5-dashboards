@@ -8,16 +8,36 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 )
 
-// Iface is one fake interface.
+// Iface is one fake interface. LastUp and LastDown are router-local
+// "2006-01-02 15:04:05" timestamps; empty means never.
 type Iface struct {
 	Name     string
 	Type     string
 	Running  bool
 	Disabled bool
 	Rx, Tx   uint64
+
+	LinkDowns        uint64
+	LastUp, LastDown string
 }
+
+// route is one fake IPv4 default route. seedActive is restored when the
+// route becomes active again.
+type route struct {
+	id, gateway, immediateGW, vrfInterface string
+	active, inactive, seedActive           bool
+}
+
+// dhcpClient is one fake /ip/dhcp-client row.
+type dhcpClient struct{ iface, status string }
+
+// zone is the fake router's local time zone (Europe/Warsaw in winter).
+var zone = time.FixedZone("+01:00", 3600)
+
+const timeLayout = "2006-01-02 15:04:05"
 
 // Resource is the fake /system/resource state.
 type Resource struct {
@@ -131,6 +151,11 @@ type Router struct {
 	wifi     []WifiReg
 	conns    []conn
 	nextConn int
+	routes   []route
+	dhcp     []dhcpClient
+
+	// Now is the clock used for link events; nil means time.Now.
+	Now func() time.Time
 }
 
 // New returns a Router with data resembling a real hEX S.
@@ -158,16 +183,24 @@ func New() *Router {
 		graphing: []GraphRule{{"all", true}, {"lan_bridge", false}, {"vlan10", false},
 			{"wan_eth1", false}, {"lte1", false}, {"vlan20", false}},
 		ifaces: []Iface{
-			{Name: "ether2_pihole", Type: "ether", Running: true, Rx: 19505, Tx: 2489882},
-			{Name: "ether3_ap", Type: "ether", Running: true, Rx: 4373423, Tx: 13528573},
-			{Name: "wan_eth1", Type: "ether", Running: true, Rx: 285402747, Tx: 31000000},
+			{Name: "ether2_pihole", Type: "ether", Running: true, Rx: 19505, Tx: 2489882, LastUp: "2026-12-11 18:52:25"},
+			{Name: "ether3_ap", Type: "ether", Running: true, Rx: 4373423, Tx: 13528573, LastUp: "2026-12-11 18:52:27"},
+			{Name: "wan_eth1", Type: "ether", Running: true, Rx: 285402747, Tx: 31000000,
+				LinkDowns: 1, LastDown: "2026-12-17 03:09:19", LastUp: "2026-12-17 03:09:38"},
 			{Name: "sfp1", Type: "ether", Running: false},
-			{Name: "lan_bridge", Type: "bridge", Running: true, Rx: 90000000, Tx: 280000000},
-			{Name: "lo", Type: "loopback", Running: true},
-			{Name: "lte1", Type: "lte", Running: false},
-			{Name: "vlan10", Type: "vlan", Running: true, Rx: 1000, Tx: 2000},
-			{Name: "vlan20", Type: "vlan", Running: true, Rx: 500, Tx: 800},
+			{Name: "lan_bridge", Type: "bridge", Running: true, Rx: 90000000, Tx: 280000000, LastUp: "2026-12-11 18:52:22"},
+			{Name: "lo", Type: "loopback", Running: true, LastUp: "2026-12-11 18:52:22"},
+			{Name: "lte1", Type: "lte", Running: false,
+				LinkDowns: 1, LastDown: "2026-12-17 02:40:00", LastUp: "2026-12-11 18:52:24"},
+			{Name: "vlan10", Type: "vlan", Running: true, Rx: 1000, Tx: 2000, LastUp: "2026-12-11 18:52:22"},
+			{Name: "vlan20", Type: "vlan", Running: true, Rx: 500, Tx: 800, LastUp: "2026-12-11 18:52:22"},
 		},
+		routes: []route{
+			{id: "*8000001E", gateway: "1.1.1.1", immediateGW: "192.168.2.1%wan_eth1", active: true, seedActive: true},
+			{id: "*8000001F", gateway: "8.8.8.8", immediateGW: "192.168.2.1%wan_eth1"},
+			{id: "*80000020", gateway: "192.168.0.1", immediateGW: "192.168.0.1%lte1", vrfInterface: "lte1"},
+		},
+		dhcp: []dhcpClient{{"wan_eth1", "bound"}, {"lte1", "searching..."}},
 	}
 }
 
@@ -193,6 +226,57 @@ func (r *Router) AddTraffic(name string, rx, tx uint64) {
 		if r.ifaces[i].Name == name {
 			r.ifaces[i].Rx += rx
 			r.ifaces[i].Tx += tx
+		}
+	}
+}
+
+// SetLink changes the link state of the named interface like a cable
+// unplug/replug: going down bumps LinkDowns and stamps LastDown, going up
+// stamps LastUp. Setting the current state again is a no-op.
+func (r *Router) SetLink(name string, running bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	for i := range r.ifaces {
+		f := &r.ifaces[i]
+		if f.Name != name || f.Running == running {
+			continue
+		}
+		f.Running = running
+		ts := now().In(zone).Format(timeLayout)
+		if running {
+			f.LastUp = ts
+		} else {
+			f.LinkDowns++
+			f.LastDown = ts
+		}
+	}
+}
+
+// SetRouteInactive marks the default route with the given .id inactive (as
+// when check-gateway fails, which also clears active) or restores it.
+func (r *Router) SetRouteInactive(id string, inactive bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.routes {
+		if x := &r.routes[i]; x.id == id {
+			x.inactive = inactive
+			x.active = !inactive && x.seedActive
+		}
+	}
+}
+
+// SetDHCPStatus sets the status of the DHCP client on iface (e.g. "bound",
+// "searching...").
+func (r *Router) SetDHCPStatus(iface, status string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.dhcp {
+		if r.dhcp[i].iface == iface {
+			r.dhcp[i].status = status
 		}
 	}
 }
@@ -305,13 +389,53 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/rest/interface":
 		list := make([]map[string]string, 0, len(r.ifaces))
 		for i, f := range r.ifaces {
-			list = append(list, map[string]string{
+			m := map[string]string{
 				".id": "*" + strconv.Itoa(i+1), "name": f.Name, "type": f.Type,
 				"running": strconv.FormatBool(f.Running), "disabled": strconv.FormatBool(f.Disabled),
-				"rx-byte": u64(f.Rx), "tx-byte": u64(f.Tx),
+				"rx-byte": u64(f.Rx), "tx-byte": u64(f.Tx), "link-downs": u64(f.LinkDowns),
+			}
+			if f.LastUp != "" {
+				m["last-link-up-time"] = f.LastUp
+			}
+			if f.LastDown != "" {
+				m["last-link-down-time"] = f.LastDown
+			}
+			list = append(list, m)
+		}
+		body = list
+	case "/rest/ip/route":
+		// Only default routes exist, so the dst-address filter is implicit.
+		list := make([]map[string]string, 0, len(r.routes))
+		for _, x := range r.routes {
+			m := map[string]string{
+				".id": x.id, "dst-address": "0.0.0.0/0", "gateway": x.gateway, "immediate-gw": x.immediateGW,
+				"routing-table": "main", "inactive": strconv.FormatBool(x.inactive),
+			}
+			if x.active { // RouterOS omits active when false
+				m["active"] = "true"
+			}
+			if x.vrfInterface != "" {
+				m["vrf-interface"], m["dynamic"], m["dhcp"] = x.vrfInterface, "true", "true"
+			} else {
+				m["dynamic"], m["static"], m["check-gateway"] = "false", "true", "ping"
+			}
+			list = append(list, m)
+		}
+		body = list
+	case "/rest/ip/dhcp-client":
+		list := make([]map[string]string, 0, len(r.dhcp))
+		for i, x := range r.dhcp {
+			list = append(list, map[string]string{
+				".id": "*" + strconv.Itoa(i+1), "interface": x.iface, "status": x.status, "disabled": "false",
 			})
 		}
 		body = list
+	case "/rest/system/clock":
+		now := time.Now().In(zone)
+		body = map[string]string{
+			"date": now.Format(time.DateOnly), "time": now.Format(time.TimeOnly), "gmt-offset": "+01:00",
+			"dst-active": "false", "time-zone-autodetect": "true", "time-zone-name": "Europe/Warsaw",
+		}
 	case "/rest/tool/graphing/interface":
 		list := make([]map[string]string, 0, len(r.graphing))
 		for i, g := range r.graphing {

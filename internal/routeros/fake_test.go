@@ -2,11 +2,13 @@ package routeros_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros/fake"
@@ -179,5 +181,162 @@ func TestFakeRouterGraphing(t *testing.T) {
 	}
 	if !found {
 		t.Error("fake has no vlan20")
+	}
+}
+
+func fakeClient(t *testing.T, f *fake.Router) *routeros.HTTPClient {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return routeros.New(srv.URL+"/rest", "admin", "admin", false)
+}
+
+func ifaceByName(t *testing.T, c *routeros.HTTPClient) map[string]routeros.Interface {
+	t.Helper()
+	ifs, err := c.Interfaces(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]routeros.Interface{}
+	for _, i := range ifs {
+		by[i.Name] = i
+	}
+	return by
+}
+
+func TestFakeInterfaceLinkFields(t *testing.T) {
+	f := fake.New()
+	by := ifaceByName(t, fakeClient(t, f))
+	wan := by["wan_eth1"]
+	if !wan.Running || wan.LinkDowns != 1 || wan.LastLinkDown != "2026-12-17 03:09:19" || wan.LastLinkUp != "2026-12-17 03:09:38" {
+		t.Errorf("wan_eth1 = %+v", wan)
+	}
+	lte := by["lte1"]
+	if lte.Running || lte.LinkDowns != 1 || lte.LastLinkDown == "" || lte.LastLinkUp != "2026-12-11 18:52:24" {
+		t.Errorf("lte1 = %+v", lte)
+	}
+	if e := by["ether2_pihole"]; e.LastLinkUp == "" || e.LastLinkDown != "" || e.LinkDowns != 0 {
+		t.Errorf("ether2_pihole = %+v", e)
+	}
+
+	// Time keys are omitted when empty, like RouterOS.
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/rest/interface", nil)
+	req.SetBasicAuth("admin", "admin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var rows []map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r["name"] == "ether2_pihole" {
+			if _, ok := r["last-link-down-time"]; ok {
+				t.Errorf("ether2_pihole has last-link-down-time: %v", r)
+			}
+			if r["link-downs"] != "0" {
+				t.Errorf("ether2_pihole link-downs = %q", r["link-downs"])
+			}
+		}
+		if r["name"] == "sfp1" {
+			if _, ok := r["last-link-up-time"]; ok {
+				t.Errorf("sfp1 has last-link-up-time: %v", r)
+			}
+		}
+	}
+}
+
+func TestFakeWANAndClock(t *testing.T) {
+	c := fakeClient(t, fake.New())
+	ctx := context.Background()
+	d, err := c.WAN(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoutes := []routeros.Route{
+		{ID: "*8000001E", Gateway: "1.1.1.1", ImmediateGW: "192.168.2.1%wan_eth1", RoutingTable: "main", Active: true},
+		{ID: "*8000001F", Gateway: "8.8.8.8", ImmediateGW: "192.168.2.1%wan_eth1", RoutingTable: "main"},
+		{ID: "*80000020", Gateway: "192.168.0.1", ImmediateGW: "192.168.0.1%lte1", VRFInterface: "lte1", RoutingTable: "main"},
+	}
+	if !reflect.DeepEqual(d.Routes, wantRoutes) {
+		t.Errorf("routes = %+v", d.Routes)
+	}
+	wantDHCP := []routeros.DHCPClient{{Interface: "wan_eth1", Status: "bound"}, {Interface: "lte1", Status: "searching..."}}
+	if !reflect.DeepEqual(d.DHCPClients, wantDHCP) {
+		t.Errorf("dhcp = %+v", d.DHCPClients)
+	}
+	loc, err := c.Clock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, off := time.Now().In(loc).Zone(); off != 3600 || name != "+01:00" {
+		t.Errorf("clock zone %s %d", name, off)
+	}
+}
+
+func TestFakeSetLink(t *testing.T) {
+	f := fake.New()
+	at := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC) // 03:30:00 at +01:00
+	f.Now = func() time.Time { return at }
+	c := fakeClient(t, f)
+
+	f.SetLink("wan_eth1", false)
+	wan := ifaceByName(t, c)["wan_eth1"]
+	if wan.Running || wan.LinkDowns != 2 || wan.LastLinkDown != "2026-12-17 03:30:00" || wan.LastLinkUp != "2026-12-17 03:09:38" {
+		t.Errorf("after down: %+v", wan)
+	}
+	f.SetLink("wan_eth1", false) // already down: no new event
+	if w := ifaceByName(t, c)["wan_eth1"]; w.LinkDowns != 2 {
+		t.Errorf("repeat down counted: %+v", w)
+	}
+
+	at = at.Add(90 * time.Second)
+	f.SetLink("wan_eth1", true)
+	wan = ifaceByName(t, c)["wan_eth1"]
+	if !wan.Running || wan.LinkDowns != 2 || wan.LastLinkUp != "2026-12-17 03:31:30" || wan.LastLinkDown != "2026-12-17 03:30:00" {
+		t.Errorf("after up: %+v", wan)
+	}
+	if lt, ok := routeros.ParseTime(wan.LastLinkUp, time.FixedZone("+01:00", 3600)); !ok || !lt.Equal(at) {
+		t.Errorf("LastLinkUp %q does not round-trip to %v", wan.LastLinkUp, at)
+	}
+}
+
+func TestFakeSetRouteInactiveAndDHCPStatus(t *testing.T) {
+	f := fake.New()
+	c := fakeClient(t, f)
+	ctx := context.Background()
+	routes := func() map[string]routeros.Route {
+		d, err := c.WAN(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]routeros.Route{}
+		for _, r := range d.Routes {
+			m[r.ID] = r
+		}
+		return m
+	}
+	f.SetRouteInactive("*8000001E", true)
+	if r := routes()["*8000001E"]; !r.Inactive || r.Active {
+		t.Errorf("inactive: %+v", r)
+	}
+	f.SetRouteInactive("*8000001E", false)
+	if r := routes()["*8000001E"]; r.Inactive || !r.Active {
+		t.Errorf("restored: %+v", r)
+	}
+	f.SetRouteInactive("*8000001F", true)
+	f.SetRouteInactive("*8000001F", false)
+	if r := routes()["*8000001F"]; r.Inactive || r.Active {
+		t.Errorf("backup route must stay not active: %+v", r)
+	}
+
+	f.SetDHCPStatus("lte1", "bound")
+	d, _ := c.WAN(ctx)
+	if d.DHCPClients[1] != (routeros.DHCPClient{Interface: "lte1", Status: "bound"}) {
+		t.Errorf("dhcp = %+v", d.DHCPClients)
 	}
 }
