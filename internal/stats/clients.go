@@ -157,13 +157,16 @@ func updateClientPorts(ports map[string]PortSeen, cur map[string]string, today, 
 	pruneClientPorts(ports, cutoff)
 }
 
-// pruneClientPorts drops ports last seen before cutoff.
-func pruneClientPorts(ports map[string]PortSeen, cutoff string) {
+// pruneClientPorts drops ports last seen before cutoff and returns how many.
+func pruneClientPorts(ports map[string]PortSeen, cutoff string) int {
+	n := 0
 	for mac, p := range ports {
 		if p.Day < cutoff {
 			delete(ports, mac)
+			n++
 		}
 	}
+	return n
 }
 
 func arpAlive(a routeros.ARPEntry) bool {

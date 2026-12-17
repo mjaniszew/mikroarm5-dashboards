@@ -427,18 +427,22 @@ func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []router
 	return out
 }
 
-// pruneDaily deletes days before cutoff and keys left without days.
-func pruneDaily(m map[string]map[string]Bytes, cutoff string) {
+// pruneDaily deletes days before cutoff and keys left without days. It
+// returns the number of days deleted.
+func pruneDaily(m map[string]map[string]Bytes, cutoff string) int {
+	n := 0
 	for k, days := range m {
 		for d := range days {
 			if d < cutoff {
 				delete(days, d)
+				n++
 			}
 		}
 		if len(days) == 0 {
 			delete(m, k)
 		}
 	}
+	return n
 }
 
 func delta(cur, last uint64) uint64 {
