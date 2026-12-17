@@ -1135,6 +1135,19 @@ func (c *stubClient) setRoutes(r ...routeros.Route) {
 	c.wan.Routes = r
 }
 
+// calls returns the WAN and Clock call counts.
+func (c *stubClient) calls() (wan, clock int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wanCalls, c.clockCalls
+}
+
+func (c *stubClient) setWANErr(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wanErr = err
+}
+
 func wanStatus(t *testing.T, s Snapshot, name string) WANStatusView {
 	t.Helper()
 	if s.WAN == nil {
@@ -1245,8 +1258,8 @@ func TestWANNotFetchedWithoutList(t *testing.T) {
 	for i := 0; i < identityEvery+1; i++ {
 		e.tick(t, time.Second)
 	}
-	if e.c.wanCalls != 0 || e.c.clockCalls != 0 {
-		t.Fatalf("wan %d clock %d", e.c.wanCalls, e.c.clockCalls)
+	if w, c := e.c.calls(); w != 0 || c != 0 {
+		t.Fatalf("wan %d clock %d", w, c)
 	}
 	if e.st.Export().WANStatus == nil {
 		t.Fatal("nil map")
@@ -1256,18 +1269,22 @@ func TestWANNotFetchedWithoutList(t *testing.T) {
 func TestWANClockCadence(t *testing.T) {
 	e := newEnv(t, wanUp("wan"))
 	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.mu.Lock()
 	e.c.clockErr = errors.New("boom")
+	e.c.mu.Unlock()
 	e.tick(t, 0)
 	for i := 0; i < identityEvery-1; i++ {
 		e.tick(t, time.Second)
 	}
-	if e.c.clockCalls != 1 || e.c.wanCalls != identityEvery {
-		t.Fatalf("clock %d wan %d", e.c.clockCalls, e.c.wanCalls)
+	if w, c := e.c.calls(); c != 1 || w != identityEvery {
+		t.Fatalf("clock %d wan %d", c, w)
 	}
+	e.c.mu.Lock()
 	e.c.clockErr = nil
+	e.c.mu.Unlock()
 	e.tick(t, time.Second)
-	if e.c.clockCalls != 2 {
-		t.Fatalf("clock %d", e.c.clockCalls)
+	if _, c := e.c.calls(); c != 2 {
+		t.Fatalf("clock %d", c)
 	}
 }
 
@@ -1339,14 +1356,76 @@ func TestWANPersistAcrossRestart(t *testing.T) {
 }
 
 func TestWANUsesRouterClock(t *testing.T) {
-	e := newEnv(t, routeros.Interface{Name: "wan", Type: "ether", LinkDowns: 1, LastLinkDown: "2026-12-17 03:09:19"})
+	e := newEnv(t, routeros.Interface{Name: "wan", Type: "ether", LinkDowns: 1, LastLinkDown: "2026-12-17 03:09:19"},
+		routeros.Interface{Name: "lte", Type: "lte", Running: true, LastLinkUp: "2026-12-17 03:30:00"})
 	e.c.loc = time.FixedZone("CET", 3600)
 	e.now = time.Date(2026, 12, 17, 4, 0, 0, 0, time.UTC)
-	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan,lte")})
 	s := e.tick(t, 0)
 	v := wanStatus(t, s, "wan")
 	want := time.Date(2026, 12, 17, 2, 9, 19, 0, time.UTC)
 	if v.State != "offline" || v.Reason != ReasonLinkDown || !v.LastDown.Equal(want) {
 		t.Fatalf("%+v want LastDown %v", v, want)
+	}
+	v = wanStatus(t, s, "lte")
+	if want := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC); v.State != "online" || !v.Since.Equal(want) {
+		t.Fatalf("%+v want Since %v", v, want)
+	}
+}
+
+func TestWANUnparsableLinkTime(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.tick(t, 0)
+	e.c.setIface("wan", func(i *routeros.Interface) {
+		i.Running, i.LinkDowns, i.LastLinkDown = false, 1, "garbage"
+	})
+	s := e.tick(t, 10*time.Second)
+	if v := wanStatus(t, s, "wan"); v.State != "offline" || v.Outages != 1 ||
+		!v.LastDown.Equal(e.now) || !v.Since.Equal(e.now) {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANOutageKeptAcrossFailedFetch(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	e.tick(t, 0)
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Inactive: true})
+	down := wanStatus(t, e.tick(t, 10*time.Second), "wan")
+	if down.State != "offline" || down.Reason != ReasonGateway || down.Outages != 1 {
+		t.Fatalf("%+v", down)
+	}
+	same := func(v WANStatusView) bool {
+		return v.State == "offline" && v.Reason == ReasonGateway && v.Outages == 1 &&
+			v.Since.Equal(down.Since) && v.LastDown.Equal(down.LastDown) && v.LastUp.Equal(down.LastUp)
+	}
+	e.c.setWANErr(errors.New("boom"))
+	if v := wanStatus(t, e.tick(t, 10*time.Second), "wan"); !same(v) {
+		t.Fatalf("failed fetch: %+v", v)
+	}
+	if tr := e.st.Export().WANStatus["wan"]; tr.Online || tr.Reason != ReasonGateway {
+		t.Fatalf("track %+v", tr)
+	}
+	e.c.setWANErr(nil)
+	if v := wanStatus(t, e.tick(t, 10*time.Second), "wan"); !same(v) {
+		t.Fatalf("still inactive: %+v", v)
+	}
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Active: true})
+	if v := wanStatus(t, e.tick(t, 10*time.Second), "wan"); v.State != "online" || v.Outages != 1 || !v.Since.Equal(e.now) {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWANLinkDownDuringFailedFetch(t *testing.T) {
+	e := newEnv(t, wanUp("wan"))
+	e.st.SetSettings(SettingsInput{WAN: ptr("wan")})
+	e.c.setRoutes(routeros.Route{ID: "*1", ImmediateGW: "1.2.3.4%wan", Inactive: true})
+	e.tick(t, 0) // offline: gateway
+	e.c.setWANErr(errors.New("boom"))
+	e.c.setIface("wan", func(i *routeros.Interface) { i.Running, i.LinkDowns = false, 1 })
+	if v := wanStatus(t, e.tick(t, 10*time.Second), "wan"); v.State != "offline" || v.Reason != ReasonLinkDown {
+		t.Fatalf("%+v", v)
 	}
 }

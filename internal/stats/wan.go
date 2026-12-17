@@ -108,6 +108,7 @@ func evalWAN(ifc routeros.Interface, dhcp []routeros.DHCPClient, routes []router
 // WANTrack is the persisted online/offline history of one WAN interface.
 type WANTrack struct {
 	Online    bool      `json:"online"`
+	Reason    string    `json:"reason,omitempty"`  // offline reason; "" when online
 	Since     time.Time `json:"since"`             // start of current state
 	LastDown  time.Time `json:"lastDown,omitzero"` // start of most recent outage
 	LastUp    time.Time `json:"lastUp,omitzero"`   // last moment seen online: router link-down time, else the last poll that saw it up
@@ -211,6 +212,6 @@ func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTr
 	default:
 		t = *prev
 	}
-	t.Online, t.LinkDowns = o.Online, o.LinkDowns
+	t.Online, t.Reason, t.LinkDowns = o.Online, o.Reason, o.LinkDowns
 	return t
 }

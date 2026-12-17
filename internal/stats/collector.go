@@ -141,6 +141,8 @@ func (c *Collector) Tick(ctx context.Context) error {
 // router clock. Nothing is fetched while the WAN list is empty. ok is false
 // when the WAN data is unavailable; a failure streak logs once.
 func (c *Collector) fetchWAN(ctx context.Context) (wd routeros.WANData, ok bool) {
+	// Settings are read again (locked) in apply; a name added in between
+	// is evaluated link-only for that one tick.
 	if len(c.st.Settings().WANInterfaces) == 0 {
 		return wd, false
 	}
@@ -405,13 +407,21 @@ func (c *Collector) wanStatus(now, prevPoll, rebootAt time.Time, ifaces []router
 		if t, ok := p.WANStatus[n]; ok {
 			prev = &t
 		}
-		t := trackWAN(prev, obs, now, prevPoll, rebootAt)
+		var t WANTrack
+		if !wanOK && online && prev != nil && !prev.Online &&
+			(prev.Reason == ReasonGateway || prev.Reason == ReasonNoLease) {
+			// Route/DHCP data unavailable: a link-only "online" cannot
+			// clear a route/DHCP outage, so keep the previous track.
+			t = *prev
+		} else {
+			t = trackWAN(prev, obs, now, prevPoll, rebootAt)
+		}
 		p.WANStatus[n] = t
 		state := WANOffline
 		if t.Online {
 			state = WANOnline
 		}
-		out = append(out, WANStatusView{Name: n, State: state, Reason: reason,
+		out = append(out, WANStatusView{Name: n, State: state, Reason: t.Reason,
 			Since: t.Since, LastDown: t.LastDown, LastUp: t.LastUp, Outages: t.Outages})
 	}
 	return out
