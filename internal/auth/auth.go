@@ -69,6 +69,13 @@ func (m *Manager) Create(w http.ResponseWriter) {
 	})
 }
 
+// Purge drops expired sessions, including ones never presented again.
+func (m *Manager) Purge() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.purgeLocked()
+}
+
 func (m *Manager) purgeLocked() {
 	now := m.now()
 	for k, exp := range m.sessions {

@@ -71,9 +71,6 @@ func run() int {
 	client := routeros.New(cfg.BaseURL(), cfg.RouterUser, cfg.RouterPassword, cfg.RouterInsecureTLS)
 	persist := func(p stats.Persisted) error { return storage.Save(cfg.DataDir, p) }
 	col := stats.NewCollector(client, st, persist, cfg.PollInterval, cfg.PersistInterval, nil, logger)
-	col.SetRetention(cfg.RetentionCheckInterval, func(before time.Time) (int, error) {
-		return storage.PruneOld(cfg.DataDir, before)
-	})
 
 	tlsCfg, err := setupTLS(cfg, logger)
 	if err != nil {
@@ -83,6 +80,10 @@ func run() int {
 
 	am := auth.New(cfg.DashboardUser, cfg.DashboardPassword, 24*time.Hour, nil)
 	am.SetSecureCookies(tlsCfg != nil)
+	col.SetRetention(cfg.RetentionCheckInterval, func(before time.Time) (int, error) {
+		am.Purge()
+		return storage.PruneOld(cfg.DataDir, before)
+	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           web.New(st, am, col.PersistNow, logger, cfg.PollInterval),

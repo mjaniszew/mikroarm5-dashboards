@@ -137,3 +137,25 @@ func TestSecureCookieFlag(t *testing.T) {
 		t.Fatalf("logout cookie %+v", cc)
 	}
 }
+
+func TestPurgeRemovesExpiredSessions(t *testing.T) {
+	m, clk := newMgr()
+	for range 3 {
+		login(m)
+	}
+	clk.t = clk.t.Add(12 * time.Hour)
+	valid := login(m) // expires 12h after the first three
+	clk.t = clk.t.Add(12 * time.Hour)
+	m.Purge() // the first three expired and were never presented again
+	m.mu.Lock()
+	n := len(m.sessions)
+	m.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("sessions after purge = %d; want 1", n)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(valid)
+	if !m.Valid(r) {
+		t.Fatal("unexpired session should survive purge")
+	}
+}
