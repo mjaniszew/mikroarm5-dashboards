@@ -1549,3 +1549,61 @@ func TestSetRetentionIgnoresNonPositiveInterval(t *testing.T) {
 		}
 	}
 }
+
+// A poll while the router clock is not set (1970 until NTP syncs) keeps the
+// day buckets recorded at real dates instead of treating them as future.
+func TestTickKeepsDaysWhileClockUnset(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	d := func(off int) string { return e.now.AddDate(0, 0, off).Format(dayFormat) }
+	imp := futurePersisted(d)
+	e.st.Import(futurePersisted(d)) // Import keeps the maps; imp stays as expected
+	e.now = unsetClock
+	e.tick(t, 0)
+	p := e.st.Export()
+	for k, days := range imp.Daily {
+		for day := range days {
+			if _, ok := p.Daily[k][day]; !ok {
+				t.Errorf("Daily[%s] lost %s", k, day)
+			}
+		}
+	}
+	for k, days := range imp.ClientDaily {
+		for day := range days {
+			if _, ok := p.ClientDaily[k][day]; !ok {
+				t.Errorf("ClientDaily[%s] lost %s", k, day)
+			}
+		}
+	}
+	for mac := range imp.ClientPorts {
+		if _, ok := p.ClientPorts[mac]; !ok {
+			t.Errorf("ClientPorts lost %s", mac)
+		}
+	}
+}
+
+// CheckRetention with the router clock not set removes nothing, does not
+// persist and does not clean files (their mtimes cannot be compared to now).
+func TestCheckRetentionSkippedWhileClockUnset(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	var persists, cleans int
+	e.col.persist = func(Persisted) error { persists++; return nil }
+	e.col.SetRetention(time.Hour, func(time.Time) (int, error) { cleans++; return 0, nil })
+	old := e.now.AddDate(0, 0, -45).Format(dayFormat)
+	mk := func() Persisted {
+		p := emptyPersisted()
+		p.Daily["ether1"] = map[string]Bytes{old: {Rx: 1}, e.now.Format(dayFormat): {Rx: 1}}
+		return p
+	}
+	imp := mk()
+	e.st.Import(mk()) // Import keeps the maps; imp stays as expected
+	e.now = unsetClock
+	if err := e.col.CheckRetention(); err != nil {
+		t.Fatal(err)
+	}
+	if persists != 0 || cleans != 0 {
+		t.Fatalf("persists = %d, cleanFiles calls = %d; want 0, 0", persists, cleans)
+	}
+	if !reflect.DeepEqual(e.st.Export().Daily, imp.Daily) {
+		t.Fatalf("Daily = %v; want unchanged %v", e.st.Export().Daily, imp.Daily)
+	}
+}

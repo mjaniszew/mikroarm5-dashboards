@@ -9,8 +9,13 @@ import "time"
 // interface-keyed maps are trimmed to their count caps. WAN outage history is
 // aged by ageWAN. It returns the number of removed items (days, ports, capped
 // keys, buckets, expired traffic interfaces) plus the number of changed WAN
-// tracks.
+// tracks. While the router clock is not set (see clockPlausible) it does
+// nothing and returns 0. Clients and interfaces in the current snapshot are
+// never evicted by the caps.
 func (s *State) EnforceRetention(now time.Time) int {
+	if !clockPlausible(now) {
+		return 0
+	}
 	now = now.Local()
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
 	latest := now.AddDate(0, 0, 1).Format(dayFormat)
@@ -19,10 +24,20 @@ func (s *State) EnforceRetention(now time.Time) int {
 	n := pruneDaily(s.p.Daily, cutoff, latest)
 	n += pruneDaily(s.p.ClientDaily, cutoff, latest)
 	n += pruneClientPorts(s.p.ClientPorts, cutoff, latest)
-	// no current poll data here, so nothing is protected from the caps
-	n += capDaily(s.p.Daily, maxDailyIfaces, nil)
-	n += capDaily(s.p.ClientDaily, maxClientMACs, nil)
-	n += capPorts(s.p.ClientPorts, maxClientPorts, nil)
+	// the caps keep what the last poll saw (nothing yet at start, so a
+	// loaded oversized file is trimmed fully)
+	ifaces := make(map[string]bool, len(s.snap.Interfaces))
+	for _, v := range s.snap.Interfaces {
+		ifaces[v.Name] = true
+	}
+	macs := make(map[string]bool, len(s.snap.Clients))
+	for _, v := range s.snap.Clients {
+		macs[v.MAC] = true
+	}
+	isMAC := func(mac string) bool { return macs[mac] }
+	n += capDaily(s.p.Daily, maxDailyIfaces, func(name string) bool { return ifaces[name] })
+	n += capDaily(s.p.ClientDaily, maxClientMACs, isMAC)
+	n += capPorts(s.p.ClientPorts, maxClientPorts, isMAC)
 	u := now.Unix()
 	if h := s.p.ResourceHistory; h != nil {
 		for _, sr := range []*Series{&h.Daily, &h.Weekly, &h.Monthly} {

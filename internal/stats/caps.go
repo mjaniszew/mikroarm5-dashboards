@@ -8,7 +8,9 @@ import (
 // Count caps for the maps whose keys come and go with the network: rotating
 // or private Wi-Fi MACs and dynamic per-session interfaces would otherwise
 // grow them without bound within the 30-day window (about 3 KB per MAC).
-// Variables so tests can lower them.
+// Keys of current clients and interfaces are never evicted, so the effective
+// bound is the cap plus the size of the router's current host or interface
+// table. Variables so tests can lower them.
 var (
 	maxClientMACs  = 2048 // ClientDaily
 	maxClientPorts = 4096 // ClientPorts

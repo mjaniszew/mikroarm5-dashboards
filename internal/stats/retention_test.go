@@ -350,3 +350,68 @@ func TestRetentionCapsOversizedMaps(t *testing.T) {
 		t.Errorf("Daily keys = %v", got)
 	}
 }
+
+// unsetClock is a router clock before NTP sync: the board booted at 1970.
+var unsetClock = time.Unix(86400, 0)
+
+// While the router clock is not set every stored day would look future-dated
+// and every point old-or-new at random; EnforceRetention must not touch
+// anything.
+func TestRetentionSkippedWhileClockUnset(t *testing.T) {
+	imp := futurePersisted(dayAt)
+	imp.Daily["old"] = map[string]Bytes{dayAt(-45): {Rx: 1}}
+	imp.ResourceHistory.Daily.Points = []Point{{T: aligned(-time.Hour, dailyStep), N: 1}}
+	imp.ResourceHistory.Monthly.Points = []Point{{T: aligned(-29*oneDay, monthlyStep), N: 1}}
+	a := newIfaceTraffic()
+	a.Daily.Points = trafficPoints(dailyStep, -time.Hour)
+	a.Monthly.Points = trafficPoints(monthlyStep, -29*oneDay)
+	imp.TrafficHistory.Graphed = []string{"a"}
+	imp.TrafficHistory.Ifaces["a"] = a
+	imp.WANStatus["ether1"] = WANTrack{Online: true, Since: retentionNow.Add(-time.Hour),
+		LastDown: retentionNow.Add(-40 * oneDay), LastUp: retentionNow.Add(-time.Minute), Outages: 2}
+	lowerCap(t, &maxClientMACs, 1)
+	lowerCap(t, &maxDailyIfaces, 1)
+
+	st := NewState()
+	st.Import(imp)
+	before := st.Export()
+	if n := st.EnforceRetention(unsetClock); n != 0 {
+		t.Errorf("removed = %d, want 0", n)
+	}
+	if after := st.Export(); !reflect.DeepEqual(before, after) {
+		t.Errorf("state changed:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// The daily check never evicts what the router reports right now: clients
+// and interfaces in the current snapshot are kept above the caps.
+func TestRetentionCapsKeepCurrentSnapshot(t *testing.T) {
+	lowerCap(t, &maxClientMACs, 3)
+	lowerCap(t, &maxClientPorts, 2)
+	lowerCap(t, &maxDailyIfaces, 1)
+	imp := emptyPersisted()
+	for i, k := range []string{"m1", "m2", "m3", "m4", "m5"} {
+		imp.ClientDaily[k] = map[string]Bytes{dayAt(-i): {Rx: 1}}
+		imp.ClientPorts[k] = PortSeen{Port: "ether2", Day: dayAt(-i)}
+	}
+	imp.Daily["ether1"] = map[string]Bytes{dayAt(0): {Rx: 1}}
+	imp.Daily["ppp1"] = map[string]Bytes{dayAt(-3): {Rx: 1}}
+	st := NewState()
+	st.Import(imp)
+	st.snap.Clients = []ClientView{{MAC: "m5"}}
+	st.snap.Interfaces = []IfaceView{{Name: "ppp1"}}
+	// 2 MACs, 3 ports, 1 interface
+	if n := st.EnforceRetention(retentionNow); n != 6 {
+		t.Errorf("removed = %d, want 6", n)
+	}
+	p := st.Export()
+	if got := keysOf(p.ClientDaily); !reflect.DeepEqual(got, []string{"m1", "m2", "m5"}) {
+		t.Errorf("ClientDaily keys = %v", got)
+	}
+	if got := keysOf(p.ClientPorts); !reflect.DeepEqual(got, []string{"m1", "m5"}) {
+		t.Errorf("ClientPorts keys = %v", got)
+	}
+	if got := keysOf(p.Daily); !reflect.DeepEqual(got, []string{"ppp1"}) {
+		t.Errorf("Daily keys = %v", got)
+	}
+}

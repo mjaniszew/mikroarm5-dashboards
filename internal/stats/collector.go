@@ -91,9 +91,14 @@ func (c *Collector) SetRetention(every time.Duration, cleanFiles func(before tim
 
 // CheckRetention deletes data older than keepDays against now, independent of
 // polling, then leftover files via the cleanFiles hook. The state is saved
-// only when something was removed from it.
+// only when something was removed from it. While the router clock is not set
+// it does nothing: neither the state nor file times can be judged against it.
 func (c *Collector) CheckRetention() error {
 	now := c.now()
+	if !clockPlausible(now) {
+		c.log.Warn("retention check skipped: clock not set", "now", now)
+		return nil
+	}
 	n := c.st.EnforceRetention(now)
 	var files int
 	var ferr error
@@ -220,6 +225,9 @@ func (c *Collector) apply(res routeros.Resource, h routeros.Health, ifaces []rou
 	today := now.Format(dayFormat)
 	cutoff := now.AddDate(0, 0, -(keepDays - 1)).Format(dayFormat)
 	latest := now.AddDate(0, 0, 1).Format(dayFormat) // allows a TZ or day-boundary skew
+	if !clockPlausible(now) {
+		latest = "9999-12-31" // clock not set yet: real days are not future-dated
+	}
 
 	var elapsed float64
 	if !c.prevTick.IsZero() {
