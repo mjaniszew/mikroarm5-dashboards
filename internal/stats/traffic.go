@@ -35,10 +35,14 @@ type TrafficSeries struct {
 	Points []TrafficPoint `json:"points"`
 }
 
-// IfaceTraffic is the history of one interface.
+// IfaceTraffic is the history of one interface: average series (byte sums)
+// and peak series (see peak.go) with the open 5 min peak accumulator.
 type IfaceTraffic struct {
-	Daily   TrafficSeries `json:"daily"`
-	Monthly TrafficSeries `json:"monthly"`
+	Daily       TrafficSeries `json:"daily"`
+	Monthly     TrafficSeries `json:"monthly"`
+	DailyPeak   PeakSeries    `json:"dailyPeak"`
+	MonthlyPeak PeakSeries    `json:"monthlyPeak"`
+	Open        *PeakOpen     `json:"peakOpen,omitempty"`
 }
 
 // TrafficHistory is the traffic history persisted in state.json. Graphed is
@@ -57,6 +61,9 @@ func newIfaceTraffic() *IfaceTraffic {
 	return &IfaceTraffic{
 		Daily:   TrafficSeries{Step: dailyStep, Window: dailyWindow},
 		Monthly: TrafficSeries{Step: monthlyStep, Window: monthlyWindow},
+
+		DailyPeak:   PeakSeries{Step: dailyStep, Window: dailyWindow},
+		MonthlyPeak: PeakSeries{Step: monthlyStep, Window: monthlyWindow},
 	}
 }
 
@@ -98,6 +105,7 @@ func (h *TrafficHistory) Add(now time.Time, name string, rx, tx uint64, secs flo
 	ms := uint32(max(1, math.Round(secs*1000)))
 	it.Daily.add(now, rx, tx, ms)
 	it.Monthly.add(now, rx, tx, ms)
+	it.addPeak(now, rx, tx, secs)
 }
 
 // SetGraphed stores the selection (sorted, deduplicated, at most
@@ -171,10 +179,12 @@ type TrafficSeriesView struct {
 	Series []IfaceSeriesView `json:"series"`
 }
 
-// TrafficView is the network history for the API.
+// TrafficView is the network history for the API: average and peak graphs.
 type TrafficView struct {
-	Daily   TrafficSeriesView `json:"daily"`
-	Monthly TrafficSeriesView `json:"monthly"`
+	Daily       TrafficSeriesView `json:"daily"`
+	Monthly     TrafficSeriesView `json:"monthly"`
+	DailyPeak   TrafficSeriesView `json:"dailyPeak"`
+	MonthlyPeak TrafficSeriesView `json:"monthlyPeak"`
 	// Stale and UpdatedAt mirror the snapshot; the web layer formats them.
 	Stale     bool      `json:"-"`
 	UpdatedAt time.Time `json:"-"`
@@ -202,6 +212,9 @@ func (h *TrafficHistory) view(now time.Time, present map[string]bool) TrafficVie
 	v := TrafficView{
 		Daily:   TrafficSeriesView{Step: dailyStep, Window: dailyWindow, Series: []IfaceSeriesView{}},
 		Monthly: TrafficSeriesView{Step: monthlyStep, Window: monthlyWindow, Series: []IfaceSeriesView{}},
+
+		DailyPeak:   TrafficSeriesView{Step: dailyStep, Window: dailyWindow, Series: []IfaceSeriesView{}},
+		MonthlyPeak: TrafficSeriesView{Step: monthlyStep, Window: monthlyWindow, Series: []IfaceSeriesView{}},
 	}
 	for _, n := range h.Graphed {
 		it := h.Ifaces[n]
@@ -213,6 +226,8 @@ func (h *TrafficHistory) view(now time.Time, present map[string]bool) TrafficVie
 		}
 		v.Daily.Series = append(v.Daily.Series, IfaceSeriesView{Name: n, Points: it.Daily.view(now)})
 		v.Monthly.Series = append(v.Monthly.Series, IfaceSeriesView{Name: n, Points: it.Monthly.view(now)})
+		v.DailyPeak.Series = append(v.DailyPeak.Series, IfaceSeriesView{Name: n, Points: it.DailyPeak.view(now)})
+		v.MonthlyPeak.Series = append(v.MonthlyPeak.Series, IfaceSeriesView{Name: n, Points: it.MonthlyPeak.view(now)})
 	}
 	return v
 }
@@ -234,6 +249,12 @@ func (h *TrafficHistory) clone() *TrafficHistory {
 				s.Points = append([]TrafficPoint{}, s.Points...)
 			}
 		}
+		for _, s := range []*PeakSeries{&c.DailyPeak, &c.MonthlyPeak} {
+			if s.Points != nil {
+				s.Points = append([]PeakPoint{}, s.Points...)
+			}
+		}
+		c.Open = it.Open.clone()
 		out.Ifaces[n] = &c
 	}
 	return out
