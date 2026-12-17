@@ -9,7 +9,7 @@ A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik device
 - User + passworda authorization, support for https connection to router's API
 - Optional HTTPS for the dashboards themselves (`DASHBOARD_HTTPS=true`), with a self-signed certificate generated in memory or your own certificate
 - Main Dashboard with live informations: hardware stats, live traffic, connected clients, WAN status (online/offline, uptime, outages)
-- Network tab with Traffic data, and list of Router interfaces
+- Network tab with average and peak (95th percentile) traffic graphs, and list of Router interfaces
 - Clients tab with currently connected Wired and Wireless clients, static and dhcp leases
 - Hardware tab with historical data from last 30 days regarding CPU, memory and disk usage
 

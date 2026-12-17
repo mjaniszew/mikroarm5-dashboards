@@ -15,9 +15,14 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
     - outage history is kept per interface and saved to the data volume; outages are counted from when the app started tracking the interface, router reboots included, and only for 30 days: with no outage in the last 30 days last down shows "none in 30 days" and the count goes back to 0
 3. Network Dashboard page:
   - Table with list of interfaces, containing data: interface name, interface type, current IN data speed, current OUT data speed, and summarised data downloaded and uploaded for last 30 days
-  - two graphs above the table, "Traffic · last 24 hours" and "Traffic · last 30 days", with IN and OUT lines per interface and a toggle button per interface in each graph header
+  - four graphs above the table, with IN and OUT lines per interface and a toggle button per interface in each graph header:
+    - "Traffic (5 min average) · last 24 hours" and "Traffic (2 h average) · last 30 days": average speed in each 5 min / 2 h period
+    - "Peak traffic (95th percentile) · last 24 hours", under the 24 hours average graph: for each 5 min period, the 95th percentile of the speeds measured on each poll, so short momentary peaks (the highest 5% of polls) are left out
+    - "Peak traffic (top 5 min in 2 h) · last 30 days", under the 30 days average graph: for each 2 h period, the highest 5 min value of the 24 hours peak graph inside it, for IN and OUT separately
+    - the peak graphs start empty after an upgrade from a version without them; the average graphs keep their data
   - graphed interfaces are the ones selected by RouterOS Graphing rules (`/tool/graphing/interface`); with no enabled rule, or an enabled `all` rule, every interface except loopback is graphed (max 16)
   - the data is sampled by the app on every poll, kept for max 30 days and saved to the data volume every 30 minutes by default
+  - the 95th percentile is exact for POLL_INTERVAL of about 1 s or longer; with faster polling the peak graph shows the 16th highest poll in each 5 min, slightly above the 95th percentile
 4. Clients page:
   - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
