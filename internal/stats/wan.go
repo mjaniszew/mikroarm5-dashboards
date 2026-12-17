@@ -2,6 +2,7 @@ package stats
 
 import (
 	"strings"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 )
@@ -101,4 +102,99 @@ func evalWAN(ifc routeros.Interface, dhcp []routeros.DHCPClient, routes []router
 		return false, ReasonGateway
 	}
 	return true, ""
+}
+
+// WANTrack is the persisted online/offline history of one WAN interface.
+type WANTrack struct {
+	Online    bool      `json:"online"`
+	Since     time.Time `json:"since"`             // start of current state
+	LastDown  time.Time `json:"lastDown,omitzero"` // start of most recent outage
+	LastUp    time.Time `json:"lastUp,omitzero"`   // last moment seen online (end of last up period)
+	Outages   int       `json:"outages"`           // cumulative count since tracking started
+	LinkDowns uint64    `json:"linkDowns"`         // router link-downs counter at last poll
+}
+
+// wanObs is one poll's observation of a WAN interface. LinkUp and LinkDown
+// are the parsed router last-link-up/down times, zero when unknown.
+type wanObs struct {
+	Online           bool
+	Reason           string
+	LinkDowns        uint64
+	LinkUp, LinkDown time.Time
+}
+
+// trackWAN advances a WAN record by one observation. prev is nil on first
+// sight. prevPoll is the previous successful poll (zero if none); rebootAt
+// is the approximate boot time when the router rebooted since prevPoll.
+func trackWAN(prev *WANTrack, o wanObs, now, prevPoll, rebootAt time.Time) WANTrack {
+	if o.LinkUp.After(now) {
+		o.LinkUp = now
+	}
+	if o.LinkDown.After(now) {
+		o.LinkDown = now
+	}
+	or := func(t, def time.Time) time.Time {
+		if t.IsZero() {
+			return def
+		}
+		return t
+	}
+	linkCause := o.Reason == ReasonLinkDown || o.Reason == ReasonDisabled
+	var delta uint64 // link-downs since last poll; 0 after a counter reset
+	if prev != nil && o.LinkDowns >= prev.LinkDowns {
+		delta = o.LinkDowns - prev.LinkDowns
+	}
+	var t WANTrack
+	switch {
+	case prev == nil:
+		t = WANTrack{Outages: int(o.LinkDowns), LastDown: o.LinkDown}
+		switch {
+		case o.Online:
+			t.Since = or(o.LinkUp, now)
+		case linkCause && !o.LinkDown.IsZero():
+			t.Since, t.LastUp, t.LastDown = o.LinkDown, o.LinkDown, o.LinkDown
+		default:
+			t.Since, t.LastDown, t.LastUp = now, now, time.Time{}
+			if !linkCause {
+				t.Outages++
+			}
+		}
+	case prev.Online && o.Online:
+		t = *prev
+		switch {
+		case !rebootAt.IsZero():
+			t.Outages++
+			t.LastDown, t.LastUp = rebootAt, rebootAt
+			t.Since = now
+			if o.LinkUp.After(rebootAt) {
+				t.Since = o.LinkUp
+			}
+		case delta > 0:
+			t.Outages += int(delta)
+			t.LastDown = or(o.LinkDown, now)
+			t.LastUp = t.LastDown
+			t.Since = or(o.LinkUp, now)
+		}
+	case prev.Online:
+		t = *prev
+		t.Outages += max(1, int(delta))
+		start := now
+		if linkCause && !o.LinkDown.IsZero() && (prevPoll.IsZero() || o.LinkDown.After(prevPoll)) {
+			start = o.LinkDown
+		}
+		if !rebootAt.IsZero() {
+			start = rebootAt
+		}
+		t.Since, t.LastDown, t.LastUp = start, start, start
+	case o.Online:
+		t = *prev
+		t.Since = now
+		if o.LinkUp.After(prev.Since) {
+			t.Since = o.LinkUp
+		}
+	default:
+		t = *prev
+	}
+	t.Online, t.LinkDowns = o.Online, o.LinkDowns
+	return t
 }
