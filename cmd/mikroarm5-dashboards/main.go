@@ -80,6 +80,7 @@ func run() int {
 
 	am := auth.New(cfg.DashboardUser, cfg.DashboardPassword, 24*time.Hour, nil)
 	am.SetSecureCookies(tlsCfg != nil)
+	// The retention hook also drops expired login sessions.
 	col.SetRetention(cfg.RetentionCheckInterval, func(before time.Time) (int, error) {
 		am.Purge()
 		return storage.PruneOld(cfg.DataDir, before)

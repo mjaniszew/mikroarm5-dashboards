@@ -79,9 +79,14 @@ func NewCollector(client routeros.Client, st *State, persist func(Persisted) err
 }
 
 // SetRetention sets how often Run checks retention and the hook that deletes
-// leftover files older than a cutoff. Call it before Run.
+// leftover data outside the state (files older than before) and returns the
+// number of files removed. every <= 0 keeps the current interval. Call it
+// before Run.
 func (c *Collector) SetRetention(every time.Duration, cleanFiles func(before time.Time) (int, error)) {
-	c.retentionEvery, c.cleanFiles = every, cleanFiles
+	if every > 0 {
+		c.retentionEvery = every
+	}
+	c.cleanFiles = cleanFiles
 }
 
 // CheckRetention deletes data older than keepDays against now, independent of

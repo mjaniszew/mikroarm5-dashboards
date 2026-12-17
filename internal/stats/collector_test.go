@@ -1539,3 +1539,13 @@ func TestTickDropsFutureDays(t *testing.T) {
 	e.tick(t, 0)
 	checkNoFutureDays(t, e.st.Export(), d)
 }
+
+func TestSetRetentionIgnoresNonPositiveInterval(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	for _, d := range []time.Duration{0, -time.Second} {
+		e.col.SetRetention(d, nil)
+		if e.col.retentionEvery != 24*time.Hour {
+			t.Fatalf("SetRetention(%v) set interval %v; want 24h kept", d, e.col.retentionEvery)
+		}
+	}
+}
