@@ -47,6 +47,9 @@ type clientTables struct {
 	arpReachIP  map[string]bool
 	leaseSeenIP map[string]time.Duration
 	ipv6Of      map[string][]routeros.IPv6Neighbor // raw neighbours per MAC
+
+	bound    map[string]bool // MAC has a bound DHCP lease
+	staticIP map[string]bool // MAC has a static IP set on the router: static lease or static ARP entry
 }
 
 // ipKey keys the per-address tables: upper-case MAC and address.
@@ -70,6 +73,9 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		arpReachIP:  map[string]bool{},
 		leaseSeenIP: map[string]time.Duration{},
 		ipv6Of:      map[string][]routeros.IPv6Neighbor{},
+
+		bound:    map[string]bool{},
+		staticIP: map[string]bool{},
 	}
 	for _, a := range d.ARP {
 		m := strings.ToUpper(a.MAC)
@@ -82,6 +88,9 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		}
 		if arpAlive(a) {
 			t.arpAliveIP[ipKey(m, a.Address)] = true
+		}
+		if a.Static {
+			t.staticIP[m] = true
 		}
 	}
 	for _, n := range d.IPv6 {
@@ -101,6 +110,12 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		m := strings.ToUpper(l.MAC)
 		if prev, ok := t.names[m]; !ok || (prev.Status != "bound" && l.Status == "bound") {
 			t.names[m] = l
+		}
+		if l.Status == "bound" && l.Address != "" {
+			t.bound[m] = true
+		}
+		if !l.Dynamic {
+			t.staticIP[m] = true
 		}
 		if prev, ok := t.leaseSeen[m]; l.LastSeen >= 0 && (!ok || l.LastSeen < prev) {
 			t.leaseSeen[m] = l.LastSeen
@@ -369,43 +384,58 @@ func (c *Collector) updateLastSeen(rows []clientRow, t clientTables, perMAC, per
 // inactive to be gone: not listed, and its per-client data deleted.
 const goneAfter = 24 * time.Hour
 
-// isGone reports whether mac has no DHCP lease on the router (in any state)
-// and its last activity is known and more than goneAfter before now.
-func isGone(mac string, last time.Time, t clientTables, now time.Time) bool {
+// isHidden reports whether mac is not listed and its per-client data is
+// deleted, given its last activity (zero: never seen). A static IP set on
+// the router (static lease or static ARP entry) always keeps it. Otherwise
+// it is hidden when it is gone: no DHCP lease in any state and last active
+// more than goneAfter ago; or never seen: no bound lease and no activity.
+func isHidden(mac string, last time.Time, t clientTables, now time.Time) bool {
+	if t.staticIP[mac] {
+		return false
+	}
+	if last.IsZero() {
+		return !t.bound[mac]
+	}
 	_, hasLease := t.names[mac]
-	return !hasLease && !last.IsZero() && now.Sub(last) > goneAfter
+	return !hasLease && now.Sub(last) > goneAfter
 }
 
-// dropGone removes the rows of gone clients (see isGone), keeping lastSeen
-// aligned with rows.
-func dropGone(rows []clientRow, lastSeen []time.Time, t clientTables, now time.Time) ([]clientRow, []time.Time) {
+// dropHidden removes the rows of hidden clients (see isHidden), keeping
+// lastSeen aligned with rows.
+func dropHidden(rows []clientRow, lastSeen []time.Time, t clientTables, now time.Time) ([]clientRow, []time.Time) {
 	keptRows, keptSeen := rows[:0], lastSeen[:0]
 	for i, r := range rows {
-		if !isGone(r.MAC, lastSeen[i], t, now) {
+		if !isHidden(r.MAC, lastSeen[i], t, now) {
 			keptRows, keptSeen = append(keptRows, r), append(keptSeen, lastSeen[i])
 		}
 	}
 	return keptRows, keptSeen
 }
 
-// forgetGone deletes the 30-day traffic and remembered port of every gone
-// client (see isGone; last activity from clientLastSeen), listed or not:
-// they are used only by the Clients page. The last seen time itself is kept
-// (pruned after 30 days) so a leftover ARP entry does not list the device
-// again as never seen. Returns how many MACs had data deleted.
-func forgetGone(p *Persisted, t clientTables, now time.Time) int {
+// forgetHidden deletes the 30-day traffic and remembered port of every
+// hidden client (see isHidden; last activity from clientLastSeen), listed or
+// not: they are used only by the Clients page. Must run after this poll's
+// last seen times are stored. The last seen time itself is kept (pruned
+// after 30 days) so a leftover ARP entry does not list a gone client again
+// as never seen. Returns how many MACs had data deleted.
+func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 	n := 0
-	for mac, u := range p.ClientLastSeen {
-		if !isGone(mac, time.Unix(u, 0), t, now) {
-			continue
+	forget := func(mac string) {
+		var last time.Time
+		if u, ok := p.ClientLastSeen[mac]; ok {
+			last = time.Unix(u, 0)
 		}
-		_, hasDaily := p.ClientDaily[mac]
-		_, hasPort := p.ClientPorts[mac]
-		if hasDaily || hasPort {
+		if isHidden(mac, last, t, now) {
 			delete(p.ClientDaily, mac)
 			delete(p.ClientPorts, mac)
 			n++
 		}
+	}
+	for mac := range p.ClientDaily {
+		forget(mac)
+	}
+	for mac := range p.ClientPorts {
+		forget(mac)
 	}
 	return n
 }
@@ -503,7 +533,12 @@ func pruneClientPorts(ports map[string]PortSeen, cutoff, latest string) int {
 	return n
 }
 
+// arpAlive reports whether an ARP entry shows a connected client: a static
+// entry set on the router, or a complete one in a live state.
 func arpAlive(a routeros.ARPEntry) bool {
+	if a.Static {
+		return true
+	}
 	if !a.Complete {
 		return false
 	}
@@ -667,8 +702,8 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	capPorts(st.p.ClientPorts, maxClientPorts, isCurrent)
 	lastSeen := c.updateLastSeen(rows, tables, perMAC, perIP, now, record)
 	if record { // gone needs a stored last seen comparable with now
-		rows, lastSeen = dropGone(rows, lastSeen, tables, now)
-		forgetGone(&st.p, tables, now)
+		rows, lastSeen = dropHidden(rows, lastSeen, tables, now)
+		forgetHidden(&st.p, tables, now)
 	}
 	pruneLastSeen(st.p.ClientLastSeen, now)
 	capLastSeen(st.p.ClientLastSeen, maxClientMACs, isCurrent)

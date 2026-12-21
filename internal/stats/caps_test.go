@@ -160,8 +160,10 @@ func TestClientMapsBoundedOverLongRun(t *testing.T) {
 			checkDayKeys(t, e.now, p)
 		}
 	}
-	if p := e.st.Export(); len(p.ClientDaily) != maxClientMACs || len(p.ClientPorts) != maxClientPorts {
-		t.Errorf("caps not reached: %d MACs, %d ports", len(p.ClientDaily), len(p.ClientPorts))
+	// ports of MACs evicted from ClientLastSeen are forgotten (never seen, no
+	// lease), so ClientPorts stays below its cap
+	if p := e.st.Export(); len(p.ClientDaily) != maxClientMACs {
+		t.Errorf("cap not reached: %d MACs, %d ports", len(p.ClientDaily), len(p.ClientPorts))
 	}
 }
 

@@ -146,7 +146,7 @@ func neighbor(id, mac, addr, iface, status string) map[string]string {
 
 func arp(id, mac, addr, iface, status string, complete bool) map[string]string {
 	m := map[string]string{".id": id, "address": addr, "interface": iface, "status": status,
-		"complete": strconv.FormatBool(complete), "invalid": "false", "disabled": "false"}
+		"complete": strconv.FormatBool(complete), "dynamic": "true", "invalid": "false", "disabled": "false"}
 	if mac != "" {
 		m["mac-address"] = mac
 	}

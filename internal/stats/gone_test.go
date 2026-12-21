@@ -11,7 +11,8 @@ import (
 
 // goneClients: AA:01 has a bound lease, WT:01 only a waiting (static) lease,
 // ST:01 and NW:01 no lease at all; all of them have a live (stale) ARP entry
-// and a bridge port, so all would be listed. GN:01 is not on the router.
+// and a bridge port. NW:01 was never seen, so it is never listed (see
+// unseen_test.go). GN:01 is not on the router.
 func goneClients() routeros.ClientData {
 	return routeros.ClientData{
 		Leases: []routeros.Lease{
@@ -59,7 +60,7 @@ func TestClientsGoneAfter24h(t *testing.T) {
 	e.st.Import(goneState(e.now, 24*time.Hour+time.Minute))
 	e.c.setClients(goneClients(), nil)
 	s := e.tick(t, 0)
-	if got := listed(s); !reflect.DeepEqual(got, []string{"AA:01", "NW:01", "WT:01"}) {
+	if got := listed(s); !reflect.DeepEqual(got, []string{"AA:01", "WT:01"}) {
 		t.Fatalf("listed %v", got)
 	}
 	p := e.st.Export()
@@ -83,7 +84,7 @@ func TestClientsGoneAfter24h(t *testing.T) {
 		}
 	}
 	// still gone on the next poll
-	if got := listed(e.tick(t, 10*time.Second)); !reflect.DeepEqual(got, []string{"AA:01", "NW:01", "WT:01"}) {
+	if got := listed(e.tick(t, 10*time.Second)); !reflect.DeepEqual(got, []string{"AA:01", "WT:01"}) {
 		t.Fatalf("second poll listed %v", got)
 	}
 }
@@ -93,10 +94,10 @@ func TestClientsNotGoneWithin24h(t *testing.T) {
 	in := goneState(e.now, 23*time.Hour)
 	e.st.Import(in)
 	e.c.setClients(goneClients(), nil)
-	if got := listed(e.tick(t, 0)); !reflect.DeepEqual(got, []string{"AA:01", "NW:01", "ST:01", "WT:01"}) {
+	if got := listed(e.tick(t, 0)); !reflect.DeepEqual(got, []string{"AA:01", "ST:01", "WT:01"}) {
 		t.Fatalf("listed %v", got)
 	}
-	if p := e.st.Export(); len(p.ClientDaily) != 4 || len(p.ClientPorts) != 5 { // + NW:01's current port
+	if p := e.st.Export(); len(p.ClientDaily) != 4 || len(p.ClientPorts) != 4 { // NW:01's current port forgotten
 		t.Fatalf("daily %v ports %v", p.ClientDaily, p.ClientPorts)
 	}
 }
