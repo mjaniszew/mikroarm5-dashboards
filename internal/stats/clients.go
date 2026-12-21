@@ -365,6 +365,51 @@ func (c *Collector) updateLastSeen(rows []clientRow, t clientTables, perMAC, per
 	return out
 }
 
+// goneAfter is how long a client without any DHCP lease must have been
+// inactive to be gone: not listed, and its per-client data deleted.
+const goneAfter = 24 * time.Hour
+
+// isGone reports whether mac has no DHCP lease on the router (in any state)
+// and its last activity is known and more than goneAfter before now.
+func isGone(mac string, last time.Time, t clientTables, now time.Time) bool {
+	_, hasLease := t.names[mac]
+	return !hasLease && !last.IsZero() && now.Sub(last) > goneAfter
+}
+
+// dropGone removes the rows of gone clients (see isGone), keeping lastSeen
+// aligned with rows.
+func dropGone(rows []clientRow, lastSeen []time.Time, t clientTables, now time.Time) ([]clientRow, []time.Time) {
+	keptRows, keptSeen := rows[:0], lastSeen[:0]
+	for i, r := range rows {
+		if !isGone(r.MAC, lastSeen[i], t, now) {
+			keptRows, keptSeen = append(keptRows, r), append(keptSeen, lastSeen[i])
+		}
+	}
+	return keptRows, keptSeen
+}
+
+// forgetGone deletes the 30-day traffic and remembered port of every gone
+// client (see isGone; last activity from clientLastSeen), listed or not:
+// they are used only by the Clients page. The last seen time itself is kept
+// (pruned after 30 days) so a leftover ARP entry does not list the device
+// again as never seen. Returns how many MACs had data deleted.
+func forgetGone(p *Persisted, t clientTables, now time.Time) int {
+	n := 0
+	for mac, u := range p.ClientLastSeen {
+		if !isGone(mac, time.Unix(u, 0), t, now) {
+			continue
+		}
+		_, hasDaily := p.ClientDaily[mac]
+		_, hasPort := p.ClientPorts[mac]
+		if hasDaily || hasPort {
+			delete(p.ClientDaily, mac)
+			delete(p.ClientPorts, mac)
+			n++
+		}
+	}
+	return n
+}
+
 // pruneLastSeen drops last-seen times older than keepDays or more than a day
 // ahead of now (a clock jump) and returns how many. It does nothing while
 // the router clock is not set.
@@ -621,6 +666,10 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	capDaily(st.p.ClientDaily, maxClientMACs, isCurrent)
 	capPorts(st.p.ClientPorts, maxClientPorts, isCurrent)
 	lastSeen := c.updateLastSeen(rows, tables, perMAC, perIP, now, record)
+	if record { // gone needs a stored last seen comparable with now
+		rows, lastSeen = dropGone(rows, lastSeen, tables, now)
+		forgetGone(&st.p, tables, now)
+	}
 	pruneLastSeen(st.p.ClientLastSeen, now)
 	capLastSeen(st.p.ClientLastSeen, maxClientMACs, isCurrent)
 
