@@ -468,18 +468,27 @@
 
   function dash(v) { return v === null || v === undefined || v === '' ? '-' : String(v); }
 
+  function lines(p, main, sub, mcls, scls) {
+    var b = p.appendChild(el('div'));
+    b.appendChild(el('div', mcls, main));
+    b.appendChild(el('div', 'sub ' + scls, sub));
+    return b;
+  }
+
   function renderClientList(id, list, wifi) {
     var body = document.querySelector('#' + id + '-clients tbody');
     if (!body) { return; }
     body.textContent = '';
     list.forEach(function (c) {
-      var tr = el('tr');
-      var name = td('');
-      var wrap = el('span', 'name' + (c.name ? '' : ' unnamed'), dash(c.name));
-      wrap.title = c.mac;
-      name.appendChild(wrap);
-      tr.appendChild(name);
-      tr.appendChild(td('mono', dash(c.ip)));
+      var tr = el('tr'), v6 = c.ipv6 || [], ago = c.lastSeenAgo, ip = el('div', 'ipcell'), b;
+      lines(tr.appendChild(td('')), dash(c.name), dash(c.mac), 'name' + (c.name ? '' : ' unnamed'), 'mono');
+      lines(ip, dash(c.ip), v6[0] || 'No IPv6', 'mono', v6.length ? 'mono' : '').lastChild.title = v6.join('\n');
+      b = ip.appendChild(el('span', 'chip ' + (c.dhcp ? 'dhcp' : 'static'), c.dhcp ? 'DHCP' : 'Static'));
+      b.title = c.dhcp ? 'DHCP (' + (c.staticLease ? 'static' : 'dynamic') + ' lease)' : 'Static';
+      tr.appendChild(td('')).appendChild(ip);
+      b = lines(tr.appendChild(td('')), '', 'Last seen: ' + (ago == null ? '-' : ago < 5 ? 'just now' : fmtDur(ago) + ' ago'), '', '');
+      b.firstChild.appendChild(el('span', 'chip ' + (c.active ? 'ok' : 'off'), c.active ? 'Active' : 'Inactive'));
+      b.lastChild.title = fmtDate(c.lastSeen);
       var ic = td('');
       if (c.interface) { ic.appendChild(el('span', 'chip', c.interface)); } else { ic.textContent = '-'; }
       tr.appendChild(ic);

@@ -739,6 +739,27 @@ func TestClientsPage(t *testing.T) {
 	if strings.Count(body, "<th>Wi-Fi</th>") != 1 {
 		t.Error("Wi-Fi column should appear only in the wireless table")
 	}
+	for _, h := range []string{"<th>Client Details</th><th>IP</th><th>Status</th><th>Interface</th>"} {
+		if strings.Count(body, h) != 2 {
+			t.Errorf("both tables need %q", h)
+		}
+	}
+	if strings.Contains(body, "<th>Name</th>") {
+		t.Error("Name column must be renamed to Client Details")
+	}
+}
+
+func TestClientsIcon(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/clients", nil), c).Body.String()
+	// menu link and page title both use the icon
+	if n := strings.Count(body, `class="ico-router"`); n != 2 {
+		t.Errorf("router icon count %d", n)
+	}
+	if strings.Contains(body, `circle cx="9" cy="8"`) {
+		t.Error("old people icon still used")
+	}
 }
 
 func TestHomeClientsTile(t *testing.T) {
