@@ -159,11 +159,15 @@ ok=ok and any(c["ipv6"]==[] for c in cs)
 tv=by.get("02:00:00:00:00:08",{}); sw=by.get("02:00:00:00:00:04",{})
 ok=ok and tv.get("active") is False and (tv.get("lastSeenAgo") or 0)>=7000 and tv.get("dhcp") is True
 ok=ok and sw.get("active") is True and sw.get("dhcp") is False and sw.get("ip")=="12.0.1.240"
+plug={c["ip"]:c for c in cs if c["mac"]=="02:00:00:00:00:06"}  # moved device: a row per bound lease
+old=plug.get("12.0.1.233",{})
+ok=ok and sorted(plug)==["12.0.1.233","12.0.20.254"] and old.get("active") is False and (old.get("lastSeenAgo") or 0)>=1500
+ok=ok and old.get("rxBps")==0 and old.get("vlan") is None and plug["12.0.20.254"].get("vlan")==20
 print("clients:",[(c["mac"][-2:],c["ip"],"DHCP" if c["dhcp"] else "Static",c["ipv6"][:1],"Active" if c["active"] else "Inactive",c["lastSeenAgo"]) for c in cs])
 if bad: print("bad:",bad)
 sys.exit(0 if ok else 1)
 PY2
-pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent"
+pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent, moved device listed per lease"
 curl -sf -b "$JAR" "$BASE/clients" > "$TMP/clients.html" || fail "clients page"
 grep -q '<th>Client Details</th><th>IP</th><th>Status</th>' "$TMP/clients.html" || fail "clients page headers"
 grep -q 'class="ico-router"' "$TMP/clients.html" || fail "clients icon"
@@ -173,9 +177,11 @@ python3 - "$TMP/dash3.json" "$TMP/clients.json" <<'PY2' || fail "dashboard clien
 import json,sys
 d=json.load(open(sys.argv[1])); c=json.load(open(sys.argv[2]))
 n=d.get("clients") or {}
-sys.exit(0 if n.get("wired")==len(c["wired"]) and n.get("wireless")==len(c["wireless"]) else 1)
+devs=lambda l: len({x["mac"] for x in l})  # a moved device has a row per lease but counts once
+print("dashboard",n,"devices",devs(c["wired"]),devs(c["wireless"]),"rows",len(c["wired"]),len(c["wireless"]))
+sys.exit(0 if n.get("wired")==devs(c["wired"]) and n.get("wireless")==devs(c["wireless"]) else 1)
 PY2
-pass "dashboard clients counts match /api/clients"
+pass "dashboard clients counts match /api/clients devices (unique MACs)"
 
 echo "== system history"
 curl -sf -b "$JAR" "$BASE/api/system/history" > "$TMP/hist.json" || fail "system history request"

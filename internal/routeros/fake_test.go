@@ -116,6 +116,15 @@ func TestFakeRouterClients(t *testing.T) {
 	if ph := leases["02:00:00:00:00:02"]; ph.Dynamic || ph.LastSeen <= 0 {
 		t.Errorf("pihole must be a static lease with last-seen: %+v", ph)
 	}
+	var plug []string // moved device: both leases bound
+	for _, l := range d.Leases {
+		if l.MAC == "02:00:00:00:00:06" && l.Status == "bound" {
+			plug = append(plug, l.Server+" "+l.Address)
+		}
+	}
+	if !reflect.DeepEqual(plug, []string{"iot_lan_dhcp 12.0.20.254", "default_lan_dhcp 12.0.1.233"}) {
+		t.Errorf("moved iot-plug leases = %v", plug)
+	}
 	if _, ok := leases["02:00:00:00:00:04"]; ok {
 		t.Error("static-IP switch must have no lease")
 	}

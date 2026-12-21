@@ -67,6 +67,9 @@ var (
 		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting", "default_lan_dhcp", "3d2h", false),
 		// idle: bound lease, stale ARP, no connections
 		lease("*42", "02:00:00:00:00:08", "12.0.1.236", "smart-tv", "", "bound", "default_lan_dhcp", "2h3m", true),
+		// iot-plug moved from the untagged LAN to vlan20: the old lease stays
+		// bound until it expires, its ARP entry failed
+		lease("*43", "02:00:00:00:00:06", "12.0.1.233", "iot-plug", "", "bound", "default_lan_dhcp", "25m", true),
 	}
 	fakeDHCPServers = []map[string]string{
 		{".id": "*1", "name": "default_lan_dhcp", "interface": "lan_bridge"},
@@ -84,6 +87,7 @@ var (
 		// static IP (the managed switch on ether5_sw), no lease, no connections
 		arp("*8", "02:00:00:00:00:04", "12.0.1.240", "lan_bridge", "reachable", true),
 		arp("*9", "02:00:00:00:00:08", "12.0.1.236", "lan_bridge", "stale", true),
+		arp("*A", "02:00:00:00:00:06", "12.0.1.233", "lan_bridge", "failed", false),
 	}
 	fakeHosts = []map[string]string{
 		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
