@@ -18,9 +18,11 @@ A tiny Go web app that runs as a container on 32-bit ARMv5-based MikroTik device
 
 ```
 ./scripts/build-image.sh          # needs Docker buildx; writes dist/mikroarm5-dashboards-armv5.tar (~10 MB)
+# or push to a registry instead (after `docker login`), for the router to pull:
+IMAGE=docker.io/<user>/mikroarm5-dashboards ./scripts/publish.sh   # :<git describe> + :latest
 ```
 
-Then follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): enable containers, create a read-only REST user, create veth/bridge, set env vars, upload the tar, `/container/add`, `/container/start`.
+Then follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): enable containers, create a read-only REST user, create veth/bridge, set env vars, upload the tar (or pull from the registry), `/container/add`, `/container/start`.
 
 Required environment: `DASHBOARD_USER`, `DASHBOARD_PASSWORD`, `ROUTER_USER`, `ROUTER_PASSWORD`. Optional: `DASHBOARD_HTTPS`, `ROUTER_ADDRESS`, `ROUTER_SCHEME`, `ROUTER_INSECURE_TLS`, `LISTEN_ADDR`, `DATA_DIR`, `POLL_INTERVAL`, `PERSIST_INTERVAL`, `RETENTION_CHECK_INTERVAL`, `TZ` (details in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)).
 

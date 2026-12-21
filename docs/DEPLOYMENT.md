@@ -20,6 +20,17 @@ Addressing used below (change if it clashes with your LAN):
    ```
 
    Upload `dist/mikroarm5-dashboards-armv5.tar` (classic docker-save layout, about 10 MB). `dist/mikroarm5-dashboards-armv5-oci.tar` is a fallback.
+
+   Alternatively, publish the image to a registry and let the router pull it (see "Publishing to a registry" in step 6):
+
+   ```
+   docker login                       # or: docker login ghcr.io, docker login registry.example.com
+   IMAGE=docker.io/<user>/mikroarm5-dashboards ./scripts/publish.sh                    # :<git describe> + :latest
+   IMAGE=docker.io/<user>/mikroarm5-dashboards ./scripts/publish.sh --version v1.0.0  # chosen tag + :latest
+   IMAGE=docker.io/<user>/mikroarm5-dashboards ./scripts/publish.sh --version v1.0.0 --no-latest
+   ```
+
+   `publish.sh` builds the `linux/arm/v5` image with `docker buildx build --pull --push`, tags it `<version>` (default `git describe --always --dirty`, as `build-image.sh`; a `-dirty` version prints a warning) and `latest` unless `--no-latest`. `IMAGE` is required; the script must be executed, not sourced.
 2. Install the `container` package: download the "Extra packages" archive for `arm` matching your RouterOS version from mikrotik.com/download, upload `container-7.25.x-arm.npk` to the router, then reboot:
 
    ```
@@ -153,6 +164,17 @@ Wait until `status` changes from `extracting` to `stopped`, then start it:
 /container/start dashboards
 ```
 
+#### Publishing to a registry (instead of uploading the tar)
+
+With the image pushed by `scripts/publish.sh` (step 1), point the router at the registry and add the container with `remote-image` instead of `file`. `tmpdir` is where the download is unpacked; put it on the USB disk:
+
+```
+/container/config/set registry-url=https://registry-1.docker.io tmpdir=disk1/tmp
+/container/add remote-image=<user>/mikroarm5-dashboards:latest name=dashboards interface=veth-dash root-dir=disk1/containers/dashboards mountlists=MOUNT_DASH envlists=ENV_DASH hostname=dashboards logging=yes start-on-boot=yes
+```
+
+Docker Hub is the default when `registry-url` is empty. For another registry set `registry-url` to its address, and for a private repository also set `username` and `password` in `/container/config`. Then wait for `stopped` and start the container as above.
+
 If `/container/add` complains about unknown parameters, run `/container/add ?` (or tab-complete) on your router; RouterOS 7.2x moved to list-based `mountlists=`/`envlists=` and older docs show `mounts=`/`envlist=`.
 
 ## 7. Verify
@@ -180,7 +202,7 @@ State (settings, 30-day totals, the System page and Network page histories) live
 /file/remove mikroarm5-dashboards-armv5.tar
 ```
 
-Upload the new tar, then repeat the `/container/add ...` and `/container/start` from step 6 with the same mount and env lists. (The app saves `state.json` on stop.) Optionally clean the old `root-dir` if it is not removed automatically.
+Upload the new tar (or publish a new image and use `remote-image=` again; there is no `/file/remove` then), then repeat the `/container/add ...` and `/container/start` from step 6 with the same mount and env lists. (The app saves `state.json` on stop.) Optionally clean the old `root-dir` if it is not removed automatically.
 
 ## 9. Troubleshooting
 
@@ -202,7 +224,7 @@ Upload the new tar, then repeat the `/container/add ...` and `/container/start` 
 | Container exits with `cannot set up https` | `cert.pem`/`key.pem` in `tls/` of the data mount cannot be parsed or do not belong together. Fix or remove them. |
 | Settings/history lost after upgrade | The mount was not reused or `DATA_DIR` was changed; the state file is `/data/state.json`. |
 
-## Sources (MikroTik documentation, checked 2026-12-11)
+## Sources (MikroTik documentation, checked 2026-12-11; registry pull checked 2026-12-21)
 
 - Container guide: https://manual.mikrotik.com/docs/containers/ (also https://help.mikrotik.com/docs/spaces/ROS/pages/84901929/Container, which now redirects to manual.mikrotik.com)
 - `/container` CLI reference: https://manual.mikrotik.com/docs/cli-reference/container/
