@@ -105,6 +105,51 @@ func TestFakeRouterClients(t *testing.T) {
 		t.Errorf("unexpected data: %+v", d)
 	}
 
+	leases := map[string]routeros.Lease{}
+	for _, l := range d.Leases {
+		leases[l.MAC] = l
+	}
+	if tv := leases["02:00:00:00:00:08"]; tv.Status != "bound" || tv.Address != "12.0.1.236" || tv.HostName != "smart-tv" ||
+		!tv.Dynamic || tv.LastSeen != 2*time.Hour+3*time.Minute {
+		t.Errorf("idle smart-tv lease = %+v", tv)
+	}
+	if ph := leases["02:00:00:00:00:02"]; ph.Dynamic || ph.LastSeen <= 0 {
+		t.Errorf("pihole must be a static lease with last-seen: %+v", ph)
+	}
+	if _, ok := leases["02:00:00:00:00:04"]; ok {
+		t.Error("static-IP switch must have no lease")
+	}
+	arpByMAC := map[string]routeros.ARPEntry{}
+	for _, a := range d.ARP {
+		arpByMAC[a.MAC] = a
+	}
+	if a := arpByMAC["02:00:00:00:00:04"]; a.Address != "12.0.1.240" || a.Status != "reachable" || !a.Complete {
+		t.Errorf("static-IP switch arp = %+v", a)
+	}
+	if a := arpByMAC["02:00:00:00:00:08"]; a.Address != "12.0.1.236" || a.Status != "stale" {
+		t.Errorf("smart-tv arp = %+v", a)
+	}
+	for _, cn := range d.Conns {
+		if cn.Src == "12.0.1.236" || cn.ReplySrc == "12.0.1.236" || cn.Src == "12.0.1.240" || cn.ReplySrc == "12.0.1.240" {
+			t.Errorf("idle clients must have no connections: %+v", cn)
+		}
+	}
+	v6 := map[string][]string{}
+	for _, n := range d.IPv6 {
+		if n.MAC == "" {
+			continue // the failed entry
+		}
+		v6[n.MAC] = append(v6[n.MAC], n.Address)
+	}
+	wantV6 := map[string][]string{
+		"02:00:00:00:00:05": {"2001:db8:10::250", "fe80::5"},
+		"02:00:00:00:00:02": {"fd00::249", "2001:db8:1::249"},
+		"02:00:00:00:00:01": {"fe80::1"},
+	}
+	if !reflect.DeepEqual(v6, wantV6) {
+		t.Errorf("ipv6 = %v", v6)
+	}
+
 	sum := func(d routeros.ClientData) (n uint64) {
 		for _, cn := range d.Conns {
 			n += cn.OrigBytes + cn.ReplBytes
@@ -126,8 +171,12 @@ func TestFakeRouterClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d3.Wifi) != 1 || d3.Wifi[0] != (routeros.WifiReg{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: routeros.Unknown}) {
+	if len(d3.Wifi) != 1 || d3.Wifi[0] != (routeros.WifiReg{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: 20 * time.Millisecond}) {
 		t.Errorf("wifi = %+v", d3.Wifi)
+	}
+	f.SetWifi([]fake.WifiReg{{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: "3s"}})
+	if d4, err := c.Clients(ctx); err != nil || len(d4.Wifi) != 1 || d4.Wifi[0].LastActivity != 3*time.Second {
+		t.Errorf("wifi = %+v %v", d4.Wifi, err)
 	}
 }
 
