@@ -130,6 +130,9 @@ type WifiReg struct {
 	LastActivity         time.Duration // since the last frame from the client, or Unknown
 }
 
+// IPv6Neighbor is one /ipv6/neighbor row. MAC is upper case.
+type IPv6Neighbor struct{ MAC, Address, Interface, Status string }
+
 // Connection is one /ip/firewall/connection row.
 type Connection struct {
 	ID, Src, ReplySrc    string // IPs without port
@@ -144,6 +147,7 @@ type ClientData struct {
 	Hosts       []BridgeHost
 	VLANs       []VLAN
 	Wifi        []WifiReg
+	IPv6        []IPv6Neighbor
 	Conns       []Connection
 }
 

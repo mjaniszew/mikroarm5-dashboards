@@ -47,6 +47,7 @@ func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.
 		"/rest/ip/route":                          "route.json",
 		"/rest/ip/dhcp-client":                    "dhcp_client.json",
 		"/rest/system/clock":                      "clock.json",
+		"/rest/ipv6/neighbor":                     "ipv6_neighbor.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, ok := r.BasicAuth()

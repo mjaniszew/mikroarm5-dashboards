@@ -67,6 +67,14 @@ func TestClientsParsesAllTables(t *testing.T) {
 	if want := []WifiReg{{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: 1180 * time.Millisecond}}; !reflect.DeepEqual(d.Wifi, want) {
 		t.Errorf("wifi = %+v", d.Wifi)
 	}
+	wantIPv6 := []IPv6Neighbor{
+		{MAC: "02:00:00:00:00:05", Address: "2001:db8:10::25", Interface: "vlan10", Status: "reachable"},
+		{MAC: "02:00:00:00:00:05", Address: "fe80::5", Interface: "vlan10", Status: "stale"},
+		{MAC: "", Address: "2001:db8::99", Interface: "lan_bridge", Status: "failed"},
+	}
+	if !reflect.DeepEqual(d.IPv6, wantIPv6) {
+		t.Errorf("ipv6 =\n%+v\nwant\n%+v", d.IPv6, wantIPv6)
+	}
 	wantConns := []Connection{
 		{ID: "*9B", Src: "12.0.10.250", ReplySrc: "160.79.104.10", OrigBytes: 867263, ReplBytes: 213386},
 		{ID: "*F6", Src: "12.0.1.251", ReplySrc: "142.250.147.188", OrigBytes: 4902, ReplBytes: 9467},
@@ -129,6 +137,40 @@ func TestClientsWifiMissingIsEmpty(t *testing.T) {
 	}
 }
 
+func TestClientsIPv6MissingIsEmpty(t *testing.T) {
+	c := newClient(fixtureServer(t, map[string]string{
+		"/rest/ipv6/neighbor": `404|{"detail":"no such command","error":404,"message":"Not Found"}`,
+	}))
+	d, err := c.Clients(context.Background())
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(d.IPv6) != 0 || len(d.Leases) == 0 {
+		t.Errorf("ipv6 = %+v leases %d", d.IPv6, len(d.Leases))
+	}
+	c = newClient(fixtureServer(t, map[string]string{"/rest/ipv6/neighbor": `500|{"error":500}`}))
+	if _, err := c.Clients(context.Background()); err == nil {
+		t.Error("ipv6 500 must fail")
+	}
+	c = newClient(fixtureServer(t, map[string]string{"/rest/ipv6/neighbor": `401|{"error":401}`}))
+	if _, err := c.Clients(context.Background()); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("ipv6 401 must not be swallowed: %v", err)
+	}
+}
+
+func TestClientsLowerCaseIPv6MAC(t *testing.T) {
+	c := newClient(fixtureServer(t, map[string]string{
+		"/rest/ipv6/neighbor": `[{"address":"fe80::1","mac-address":"aa:bb:cc:dd:ee:ff","interface":"lan_bridge","status":"stale"}]`,
+	}))
+	d, err := c.Clients(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.IPv6) != 1 || d.IPv6[0].MAC != "AA:BB:CC:DD:EE:FF" {
+		t.Errorf("ipv6 = %+v", d.IPv6)
+	}
+}
+
 func TestClientsOtherErrorFails(t *testing.T) {
 	c := newClient(fixtureServer(t, map[string]string{"/rest/ip/arp": `500|{"error":500}`}))
 	_, err := c.Clients(context.Background())
@@ -186,7 +228,7 @@ func TestClientsUsesProplist(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(queries) != 7 {
+	if len(queries) != 8 {
 		t.Errorf("paths = %v", queries)
 	}
 	if q := queries["/rest/ip/dhcp-server"]; q != ".proplist=name,interface" {
@@ -195,6 +237,9 @@ func TestClientsUsesProplist(t *testing.T) {
 	if q := queries["/rest/ip/dhcp-server/lease"]; !strings.Contains(q, "active-server") || !strings.Contains(q, ",server") ||
 		!strings.Contains(q, "last-seen") || !strings.Contains(q, "dynamic") {
 		t.Errorf("lease query %q", q)
+	}
+	if q := queries["/rest/ipv6/neighbor"]; !strings.Contains(q, "mac-address") || !strings.Contains(q, "status") {
+		t.Errorf("ipv6 query %q", q)
 	}
 	if q := queries["/rest/interface/wifi/registration-table"]; !strings.Contains(q, "last-activity") {
 		t.Errorf("wifi query %q", q)

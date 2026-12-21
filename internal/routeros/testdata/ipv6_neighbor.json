@@ -1,0 +1,37 @@
+[
+ {
+  ".id": "*1",
+  "address": "2001:db8:10::25",
+  "disabled": "false",
+  "interface": "vlan10",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:05",
+  "status": "reachable"
+ },
+ {
+  ".id": "*2",
+  "address": "fe80::5",
+  "disabled": "false",
+  "interface": "vlan10",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:05",
+  "status": "stale"
+ },
+ {
+  ".id": "*3",
+  "address": "2001:db8::99",
+  "disabled": "false",
+  "interface": "lan_bridge",
+  "invalid": "false",
+  "status": "failed"
+ },
+ {
+  ".id": "*4",
+  "address": "2001:db8::77",
+  "disabled": "true",
+  "interface": "lan_bridge",
+  "invalid": "false",
+  "mac-address": "02:00:00:00:00:07",
+  "status": "stale"
+ }
+]
