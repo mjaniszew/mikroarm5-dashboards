@@ -10,7 +10,7 @@ import (
 const (
 	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,server,active-server,disabled,dynamic,last-seen"
 	pathDHCP   = "/ip/dhcp-server?.proplist=name,interface"
-	pathARP    = "/ip/arp?.proplist=address,mac-address,interface,status,complete,invalid,disabled"
+	pathARP    = "/ip/arp?.proplist=address,mac-address,interface,status,complete,dynamic,invalid,disabled"
 	pathHosts  = "/interface/bridge/host?.proplist=mac-address,on-interface,interface,vid,local,invalid,disabled"
 	pathVLANs  = "/interface/vlan?.proplist=name,vlan-id"
 	pathWifi   = "/interface/wifi/registration-table?.proplist=mac-address,interface,ssid,last-activity"
@@ -65,7 +65,7 @@ func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 		}
 		d.ARP = append(d.ARP, ARPEntry{
 			MAC: normMAC(m["mac-address"]), Address: m["address"], Interface: m["interface"],
-			Status: m["status"], Complete: m["complete"] == "true",
+			Status: m["status"], Complete: m["complete"] == "true", Static: m["dynamic"] == "false",
 		})
 	}
 	d.Hosts = make([]BridgeHost, 0, len(hosts))

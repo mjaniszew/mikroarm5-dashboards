@@ -159,11 +159,19 @@ ok=ok and any(c["ipv6"]==[] for c in cs)
 tv=by.get("02:00:00:00:00:08",{}); sw=by.get("02:00:00:00:00:04",{})
 ok=ok and tv.get("active") is False and (tv.get("lastSeenAgo") or 0)>=7000 and tv.get("dhcp") is True
 ok=ok and sw.get("active") is True and sw.get("dhcp") is False and sw.get("ip")=="12.0.1.240"
+# never seen, no lease, no static IP set on the router: not listed;
+# a static ARP entry on the router: listed although idle and never seen
+nas=by.get("02:00:00:00:00:0B",{})
+ok=ok and "02:00:00:00:00:09" not in by and nas.get("ip")=="12.0.1.5" and nas.get("active") is False and nas.get("dhcp") is False
+plug={c["ip"]:c for c in cs if c["mac"]=="02:00:00:00:00:06"}  # moved device: a row per bound lease
+old=plug.get("12.0.1.233",{})
+ok=ok and sorted(plug)==["12.0.1.233","12.0.20.254"] and old.get("active") is False and (old.get("lastSeenAgo") or 0)>=1500
+ok=ok and old.get("rxBps")==0 and old.get("vlan") is None and plug["12.0.20.254"].get("vlan")==20
 print("clients:",[(c["mac"][-2:],c["ip"],"DHCP" if c["dhcp"] else "Static",c["ipv6"][:1],"Active" if c["active"] else "Inactive",c["lastSeenAgo"]) for c in cs])
 if bad: print("bad:",bad)
 sys.exit(0 if ok else 1)
 PY2
-pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent"
+pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent, moved device listed per lease, never-seen client hidden, static ARP client listed"
 curl -sf -b "$JAR" "$BASE/clients" > "$TMP/clients.html" || fail "clients page"
 grep -q '<th>Client Details</th><th>IP</th><th>Status</th>' "$TMP/clients.html" || fail "clients page headers"
 grep -q 'class="ico-router"' "$TMP/clients.html" || fail "clients icon"
@@ -173,9 +181,11 @@ python3 - "$TMP/dash3.json" "$TMP/clients.json" <<'PY2' || fail "dashboard clien
 import json,sys
 d=json.load(open(sys.argv[1])); c=json.load(open(sys.argv[2]))
 n=d.get("clients") or {}
-sys.exit(0 if n.get("wired")==len(c["wired"]) and n.get("wireless")==len(c["wireless"]) else 1)
+devs=lambda l: len({x["mac"] for x in l})  # a moved device has a row per lease but counts once
+print("dashboard",n,"devices",devs(c["wired"]),devs(c["wireless"]),"rows",len(c["wired"]),len(c["wireless"]))
+sys.exit(0 if n.get("wired")==devs(c["wired"]) and n.get("wireless")==devs(c["wireless"]) else 1)
 PY2
-pass "dashboard clients counts match /api/clients"
+pass "dashboard clients counts match /api/clients devices (unique MACs)"
 
 echo "== system history"
 curl -sf -b "$JAR" "$BASE/api/system/history" > "$TMP/hist.json" || fail "system history request"
@@ -286,13 +296,19 @@ al=lambda u,s:u-u%s
 b={"rx":1000,"tx":500}
 cd={"02:00:00:%02x:%02x:%02x"%(i>>16&255,i>>8&255,i&255):{day(-1-i%20):b} for i in range(3000)}
 cd["02:ee:00:00:00:01"]={day(-45):b}
+# gone clients (no DHCP lease, inactive > 24 h): the fake router's leftover
+# static 02:00:00:00:00:09 and 02:ee:00:00:00:02, unknown to the router
+gone=("02:00:00:00:00:09","02:ee:00:00:00:02")
+for m in gone: cd[m]={day(0):b}  # newest day: the 2048-MAC cap keeps it
 pt=lambda t:{"t":t,"n":1,"c":10,"m":1000,"d":1000}
 tp=lambda t:{"t":t,"ms":2000,"r":100,"x":50}
 st={"version":1,"settings":{"wanInterfaces":["wan_eth1"],"wirelessInterfaces":["ether3_ap"]},
  "daily":{"wan_eth1":{day(-45):b,day(0):b},"old_iface":{day(-45):b}},
  "lastCounters":{},
  "clientDaily":cd,
- "clientPorts":{"02:ee:00:00:00:01":{"port":"ether2","day":day(-45)},"02:00:00:00:00:00":{"port":"ether2","day":day(-1)}},
+ "clientPorts":{"02:ee:00:00:00:01":{"port":"ether2","day":day(-45)},"02:00:00:00:00:00":{"port":"ether2","day":day(-1)},
+  **{m:{"port":"ether5_sw","day":day(-1)} for m in gone}},
+ "clientLastSeen":{m:now-2*86400 for m in gone},
  "resourceHistory":{"daily":{"step":300,"window":86400,"points":[pt(al(now,300))]},
   "weekly":{"step":1800,"window":604800,"points":[pt(al(now,1800))]},
   "monthly":{"step":7200,"window":2592000,"points":[pt(al(now-40*86400,7200)),pt(al(now,7200))]},
@@ -404,6 +420,27 @@ PYF
   pass "periodic retention check deleted corrupt-2 and state-orphan.tmp after ${el}s, kept fresh corrupt-3"
   echo "memory after periodic check: $(mem)"
   rm -f "$TMP/state.json.corrupt-3"
+
+  echo "-- gone clients: no DHCP lease and inactive for more than 24 h"
+  code=$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" --data-urlencode username=admin --data-urlencode password=admin-smoke "$BASE/login")
+  [ "$code" = 303 ] || fail "login (gone clients) $code"
+  curl -sf -b "$JAR" "$BASE/api/clients" > "$TMP/clients-gone.json" || fail "clients request (gone clients)"
+  docker stop -t 20 "$APP" >/dev/null # graceful stop writes state.json
+  python3 - "$TMP/clients-gone.json" "$TMP/state.json" <<'PYG' || fail "gone clients"
+import json,sys
+c=json.load(open(sys.argv[1])); s=json.load(open(sys.argv[2]))
+macs={x["mac"] for x in c["wired"]+c["wireless"]}
+gone=("02:00:00:00:00:09","02:ee:00:00:00:02")
+print("listed:",sorted(macs))
+for m in gone:
+    print(m,"listed" if m in macs else "not listed","clientDaily" if m in s.get("clientDaily",{}) else "-",
+          "clientPorts" if m in s.get("clientPorts",{}) else "-","clientLastSeen" if m in s.get("clientLastSeen",{}) else "-")
+ok=not any(m in macs for m in gone) and "02:00:00:00:00:04" in macs and "02:00:00:00:00:08" in macs
+ok=ok and not any(m in s.get("clientDaily",{}) or m in s.get("clientPorts",{}) for m in gone)
+ok=ok and all(m in s.get("clientLastSeen",{}) for m in gone)
+sys.exit(0 if ok else 1)
+PYG
+  pass "gone clients not listed; their clientDaily and clientPorts deleted, last seen kept"
 }
 retention_checks 2>&1 | tee "$PROOF/retention.log"
 

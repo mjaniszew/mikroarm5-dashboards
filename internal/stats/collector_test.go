@@ -709,6 +709,8 @@ func TestClientsPruneAndHistory(t *testing.T) {
 	imp.ClientDaily["AA:01"] = map[string]Bytes{d(0): {Rx: 10, Tx: 1}, d(-29): {Rx: 10, Tx: 1}, d(-30): {Rx: 10, Tx: 1}}
 	imp.ClientDaily["ZZ:01"] = map[string]Bytes{d(-40): {Rx: 1}}
 	imp.ClientDaily["BB:02"] = map[string]Bytes{d(-1): {Rx: 7, Tx: 3}}
+	// seen an hour ago: absent, not gone (no data at all would be forgotten)
+	imp.ClientLastSeen["BB:02"] = e.now.Add(-time.Hour).Unix()
 	e.st.Import(imp)
 	e.c.setClients(clientA(0, 0), nil)
 	s := e.tick(t, 0)
@@ -1551,7 +1553,11 @@ func TestRunRetentionOnlyAtStartWithDailyInterval(t *testing.T) {
 func TestTickDropsFutureDays(t *testing.T) {
 	e := newEnv(t, eth(0, 0))
 	d := func(off int) string { return e.now.AddDate(0, 0, off).Format(dayFormat) }
-	e.st.Import(futurePersisted(d))
+	p := futurePersisted(d)
+	for _, mac := range []string{"AA:01", "JJ:01", "BB:01", "CC:01", "DD:01"} {
+		p.ClientLastSeen[mac] = e.now.Unix() // recently seen: not forgotten as never seen
+	}
+	e.st.Import(p)
 	e.tick(t, 0)
 	checkNoFutureDays(t, e.st.Export(), d)
 }

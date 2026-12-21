@@ -116,12 +116,27 @@ func TestFakeRouterClients(t *testing.T) {
 	if ph := leases["02:00:00:00:00:02"]; ph.Dynamic || ph.LastSeen <= 0 {
 		t.Errorf("pihole must be a static lease with last-seen: %+v", ph)
 	}
+	var plug []string // moved device: both leases bound
+	for _, l := range d.Leases {
+		if l.MAC == "02:00:00:00:00:06" && l.Status == "bound" {
+			plug = append(plug, l.Server+" "+l.Address)
+		}
+	}
+	if !reflect.DeepEqual(plug, []string{"iot_lan_dhcp 12.0.20.254", "default_lan_dhcp 12.0.1.233"}) {
+		t.Errorf("moved iot-plug leases = %v", plug)
+	}
 	if _, ok := leases["02:00:00:00:00:04"]; ok {
 		t.Error("static-IP switch must have no lease")
 	}
 	arpByMAC := map[string]routeros.ARPEntry{}
 	for _, a := range d.ARP {
 		arpByMAC[a.MAC] = a
+	}
+	if a := arpByMAC["02:00:00:00:00:0B"]; !a.Static || a.Address != "12.0.1.5" {
+		t.Errorf("static ARP NAS = %+v", a)
+	}
+	if a := arpByMAC["02:00:00:00:00:09"]; a.Static {
+		t.Errorf("leftover dynamic ARP entry is static: %+v", a)
 	}
 	if a := arpByMAC["02:00:00:00:00:04"]; a.Address != "12.0.1.240" || a.Status != "reachable" || !a.Complete {
 		t.Errorf("static-IP switch arp = %+v", a)

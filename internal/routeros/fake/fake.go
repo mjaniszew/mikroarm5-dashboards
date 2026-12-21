@@ -67,6 +67,9 @@ var (
 		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting", "default_lan_dhcp", "3d2h", false),
 		// idle: bound lease, stale ARP, no connections
 		lease("*42", "02:00:00:00:00:08", "12.0.1.236", "smart-tv", "", "bound", "default_lan_dhcp", "2h3m", true),
+		// iot-plug moved from the untagged LAN to vlan20: the old lease stays
+		// bound until it expires, its ARP entry failed
+		lease("*43", "02:00:00:00:00:06", "12.0.1.233", "iot-plug", "", "bound", "default_lan_dhcp", "25m", true),
 	}
 	fakeDHCPServers = []map[string]string{
 		{".id": "*1", "name": "default_lan_dhcp", "interface": "lan_bridge"},
@@ -84,6 +87,13 @@ var (
 		// static IP (the managed switch on ether5_sw), no lease, no connections
 		arp("*8", "02:00:00:00:00:04", "12.0.1.240", "lan_bridge", "reachable", true),
 		arp("*9", "02:00:00:00:00:08", "12.0.1.236", "lan_bridge", "stale", true),
+		arp("*A", "02:00:00:00:00:06", "12.0.1.233", "lan_bridge", "failed", false),
+		// static-IP device without any lease, only a leftover stale ARP entry:
+		// never seen active, so not listed (and gone once its last activity
+		// is more than 24 h ago)
+		arp("*B", "02:00:00:00:00:09", "12.0.1.239", "lan_bridge", "stale", true),
+		// static ARP entry set on the router (a NAS): listed although idle
+		staticARP(arp("*C", "02:00:00:00:00:0B", "12.0.1.5", "lan_bridge", "permanent", true)),
 	}
 	fakeHosts = []map[string]string{
 		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
@@ -97,6 +107,8 @@ var (
 		host("*6B", "02:00:00:00:00:05", "ether4_sw", "10", false),
 		host("*66", "02:00:00:00:00:06", "ether4_sw", "20", false),
 		host("*67", "02:00:00:00:00:08", "ether5_sw", "1", false),
+		host("*68", "02:00:00:00:00:09", "ether5_sw", "1", false),
+		host("*69", "02:00:00:00:00:0B", "ether5_sw", "1", false),
 	}
 	fakeIPv6 = []map[string]string{
 		neighbor("*1", "02:00:00:00:00:05", "2001:db8:10::250", "vlan10", "reachable"),
@@ -138,10 +150,16 @@ func neighbor(id, mac, addr, iface, status string) map[string]string {
 
 func arp(id, mac, addr, iface, status string, complete bool) map[string]string {
 	m := map[string]string{".id": id, "address": addr, "interface": iface, "status": status,
-		"complete": strconv.FormatBool(complete), "invalid": "false", "disabled": "false"}
+		"complete": strconv.FormatBool(complete), "dynamic": "true", "invalid": "false", "disabled": "false"}
 	if mac != "" {
 		m["mac-address"] = mac
 	}
+	return m
+}
+
+// staticARP marks an ARP entry as set on the router.
+func staticARP(m map[string]string) map[string]string {
+	m["dynamic"] = "false"
 	return m
 }
 

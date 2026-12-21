@@ -38,6 +38,7 @@ func TestClientsParsesAllTables(t *testing.T) {
 		{MAC: "02:00:00:00:00:05", Address: "12.0.10.250", Interface: "vlan10", Status: "reachable", Complete: true},
 		{MAC: "02:00:00:00:00:06", Address: "12.0.20.254", Interface: "vlan20", Status: "reachable", Complete: true},
 		{MAC: "02:00:00:00:00:0A", Address: "192.168.0.1", Interface: "lte1", Status: "stale", Complete: true},
+		{MAC: "02:00:00:00:00:0B", Address: "12.0.1.5", Interface: "lan_bridge", Status: "permanent", Complete: true, Static: true},
 	}
 	if !reflect.DeepEqual(d.ARP, wantARP) {
 		t.Errorf("arp =\n%+v\nwant\n%+v", d.ARP, wantARP)
@@ -237,6 +238,9 @@ func TestClientsUsesProplist(t *testing.T) {
 	if q := queries["/rest/ip/dhcp-server/lease"]; !strings.Contains(q, "active-server") || !strings.Contains(q, ",server") ||
 		!strings.Contains(q, "last-seen") || !strings.Contains(q, "dynamic") {
 		t.Errorf("lease query %q", q)
+	}
+	if q := queries["/rest/ip/arp"]; !strings.Contains(q, "dynamic") {
+		t.Errorf("arp query %q", q)
 	}
 	if q := queries["/rest/ipv6/neighbor"]; !strings.Contains(q, "mac-address") || !strings.Contains(q, "status") {
 		t.Errorf("ipv6 query %q", q)

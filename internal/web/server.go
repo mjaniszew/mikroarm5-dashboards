@@ -178,7 +178,12 @@ func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 	if !sn.UpdatedAt.IsZero() { // ms precision: polls can be 1 s apart or less
 		d.UpdatedAt = sn.UpdatedAt.Format("2006-01-02T15:04:05.000Z07:00")
 	}
-	for _, c := range sn.Clients {
+	counted := make(map[string]bool, len(sn.Clients))
+	for _, c := range sn.Clients { // devices: a MAC with several leases has several rows
+		if counted[c.MAC] {
+			continue
+		}
+		counted[c.MAC] = true
 		if c.Wireless {
 			d.Clients.Wireless++
 		} else {

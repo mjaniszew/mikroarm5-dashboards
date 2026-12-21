@@ -109,6 +109,7 @@ type DHCPServer struct{ Name, Interface string }
 type ARPEntry struct {
 	MAC, Address, Interface, Status string
 	Complete                        bool
+	Static                          bool // set on the router (dynamic=false)
 }
 
 // BridgeHost is one /interface/bridge/host row.
