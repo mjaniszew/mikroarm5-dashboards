@@ -24,6 +24,7 @@ func (s *State) EnforceRetention(now time.Time) int {
 	n := pruneDaily(s.p.Daily, cutoff, latest)
 	n += pruneDaily(s.p.ClientDaily, cutoff, latest)
 	n += pruneClientPorts(s.p.ClientPorts, cutoff, latest)
+	n += pruneLastSeen(s.p.ClientLastSeen, now)
 	// the caps keep what the last poll saw (nothing yet at start, so a
 	// loaded oversized file is trimmed fully)
 	ifaces := make(map[string]bool, len(s.snap.Interfaces))
@@ -38,6 +39,7 @@ func (s *State) EnforceRetention(now time.Time) int {
 	n += capDaily(s.p.Daily, maxDailyIfaces, func(name string) bool { return ifaces[name] })
 	n += capDaily(s.p.ClientDaily, maxClientMACs, isMAC)
 	n += capPorts(s.p.ClientPorts, maxClientPorts, isMAC)
+	n += capLastSeen(s.p.ClientLastSeen, maxClientMACs, isMAC)
 	u := now.Unix()
 	if h := s.p.ResourceHistory; h != nil {
 		for _, sr := range []*Series{&h.Daily, &h.Weekly, &h.Monthly} {

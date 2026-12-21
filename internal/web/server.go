@@ -3,6 +3,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -167,7 +168,7 @@ func nonNil(s []string) []string {
 func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 	d := dashboardJSON{
 		Identity: sn.Identity, Board: sn.Resource.Board, Version: sn.Resource.Version,
-		Uptime: sn.Resource.Uptime.Round(time.Second).String(),
+		Uptime: fmtUptime(sn.Resource.Uptime),
 		CPU:    sn.Resource.CPULoad, CPUCount: sn.Resource.CPUCount,
 		Memory:       newUsage(sn.Resource.FreeMem, sn.Resource.TotalMem),
 		Disk:         newUsage(sn.Resource.FreeHDD, sn.Resource.TotalHDD),
@@ -305,6 +306,13 @@ type clientJSON struct {
 	TxBps     float64 `json:"txBps"`
 	Rx30d     uint64  `json:"rx30d"`
 	Tx30d     uint64  `json:"tx30d"`
+
+	IPv6        []string `json:"ipv6"`        // best first; empty when none
+	DHCP        bool     `json:"dhcp"`        // false = static IP
+	StaticLease bool     `json:"staticLease"` // DHCP from a static lease
+	Active      bool     `json:"active"`      // activity within the last 60 s
+	LastSeen    string   `json:"lastSeen"`    // RFC3339; "" when unknown
+	LastSeenAgo *int64   `json:"lastSeenAgo"` // seconds before updatedAt; null when unknown
 }
 
 type clientsJSON struct {
@@ -323,7 +331,13 @@ func buildClients(sn stats.Snapshot) clientsJSON {
 	}
 	for _, c := range sn.Clients {
 		j := clientJSON{MAC: c.MAC, Name: c.Name, IP: c.IP, Interface: c.Interface, SSID: c.SSID,
-			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d}
+			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d,
+			IPv6: nonNil(c.IPv6), DHCP: c.DHCP, StaticLease: c.StaticLease, Active: c.Active}
+		if !c.LastSeen.IsZero() {
+			j.LastSeen = c.LastSeen.Format(time.RFC3339)
+			ago := max(int64(sn.ClientsAt.Sub(c.LastSeen)/time.Second), 0)
+			j.LastSeenAgo = &ago
+		}
 		if c.VLAN != 0 {
 			v := c.VLAN
 			j.VLAN = &v
@@ -389,4 +403,15 @@ func (s *server) apiPostSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, newSettingsJSON(set, unknown, unknownWireless))
+}
+
+// fmtUptime renders a duration as "N days HH:MM:SS" ("1 day" when N is 1),
+// rounded to the second.
+func fmtUptime(d time.Duration) string {
+	s := int64(max(d.Round(time.Second), 0) / time.Second)
+	days, unit := s/86400, "days"
+	if days == 1 {
+		unit = "day"
+	}
+	return fmt.Sprintf("%d %s %02d:%02d:%02d", days, unit, s/3600%24, s/60%60, s%60)
 }

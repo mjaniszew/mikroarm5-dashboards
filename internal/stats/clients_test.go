@@ -3,6 +3,7 @@ package stats
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 )
@@ -26,11 +27,11 @@ func merge(d routeros.ClientData, wireless []string, remembered map[string]PortS
 func mergeFixture() routeros.ClientData {
 	return routeros.ClientData{
 		Leases: []routeros.Lease{
-			{MAC: "AA:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound", Server: "default_lan_dhcp"},
-			{MAC: "AA:02", Address: "12.0.10.20", HostName: "phone", Comment: "Kasia phone", Status: "bound", Server: "sec_lan_dhcp"},
+			{MAC: "AA:01", Address: "12.0.1.10", HostName: "laptop", Status: "bound", Dynamic: true, Server: "default_lan_dhcp"},
+			{MAC: "AA:02", Address: "12.0.10.20", HostName: "phone", Comment: "Kasia phone", Status: "bound", Dynamic: true, Server: "sec_lan_dhcp"},
 			{MAC: "AA:03", Address: "12.0.1.30", HostName: "printer", Status: "waiting", Server: "default_lan_dhcp"}, // not connected anywhere
-			{MAC: "AA:06", Address: "12.0.20.5", HostName: "plug", Status: "bound", Server: "iot_lan_dhcp"},
-			{MAC: "AA:08", Address: "12.0.1.80", Status: "bound", Server: "default_lan_dhcp"},
+			{MAC: "AA:06", Address: "12.0.20.5", HostName: "plug", Status: "bound", Dynamic: true, Server: "iot_lan_dhcp"},
+			{MAC: "AA:08", Address: "12.0.1.80", Status: "bound", Dynamic: true, Server: "default_lan_dhcp"},
 		},
 		DHCPServers: testServers,
 		ARP: []routeros.ARPEntry{
@@ -56,11 +57,11 @@ func mergeFixture() routeros.ClientData {
 func TestMergeClients(t *testing.T) {
 	got := merge(mergeFixture(), []string{"ether3_ap"}, nil)
 	want := []clientRow{
-		{MAC: "AA:02", Name: "Kasia phone", IP: "12.0.10.20", Interface: "ether3_ap", VLAN: 10, Wireless: true},
-		{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether2"},
-		{MAC: "AA:06", Name: "plug", IP: "12.0.20.5", VLAN: 20},
+		{MAC: "AA:02", Name: "Kasia phone", IP: "12.0.10.20", Interface: "ether3_ap", VLAN: 10, Wireless: true, DHCP: true},
+		{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether2", DHCP: true},
+		{MAC: "AA:06", Name: "plug", IP: "12.0.20.5", VLAN: 20, DHCP: true},
 		{MAC: "AA:07", IP: "12.0.1.77", Interface: "ether3_ap", Wireless: true},
-		{MAC: "AA:08", IP: "12.0.1.80", Interface: "wifi1", SSID: "HomeNet", Wireless: true},
+		{MAC: "AA:08", IP: "12.0.1.80", Interface: "wifi1", SSID: "HomeNet", Wireless: true, DHCP: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got\n%+v\nwant\n%+v", got, want)
@@ -84,7 +85,7 @@ func TestMergeClientsMACCase(t *testing.T) {
 		Hosts:  []routeros.BridgeHost{{MAC: "AA:0B", Port: "ether2", VID: 1}},
 	}
 	got := merge(d, nil, nil)
-	want := []clientRow{{MAC: "AA:0B", Name: "tab", IP: "12.0.1.11", Interface: "ether2"}}
+	want := []clientRow{{MAC: "AA:0B", Name: "tab", IP: "12.0.1.11", Interface: "ether2", DHCP: true, StaticLease: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
@@ -139,7 +140,7 @@ func TestMergeClientsIncompleteARP(t *testing.T) {
 		},
 		Hosts: []routeros.BridgeHost{{MAC: "AA:02", Port: "ether2", VID: 1}},
 	}
-	want := []clientRow{{MAC: "AA:01", IP: "12.0.1.10"}}
+	want := []clientRow{{MAC: "AA:01", IP: "12.0.1.10", DHCP: true, StaticLease: true}}
 	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
@@ -186,7 +187,7 @@ func watchData() routeros.ClientData {
 func TestMergeClientsWatchRememberedPort(t *testing.T) {
 	rem := map[string]PortSeen{"WA:01": {Port: "ether3_ap", Day: "2026-12-10"}}
 	got := merge(watchData(), []string{"ether3_ap"}, rem)
-	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", Wireless: true}}
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", Wireless: true, DHCP: true, StaticLease: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -194,7 +195,7 @@ func TestMergeClientsWatchRememberedPort(t *testing.T) {
 
 func TestMergeClientsWatchNothingRemembered(t *testing.T) {
 	got := merge(watchData(), []string{"ether3_ap"}, nil)
-	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243"}}
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", DHCP: true, StaticLease: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -245,7 +246,7 @@ func TestMergeClientsARPSameIPAsLeaseNotDuplicated(t *testing.T) {
 		routeros.ARPEntry{MAC: "WA:01", Address: "12.0.1.200", Interface: "lan_bridge", Status: "reachable", Complete: true})
 	d.Hosts = []routeros.BridgeHost{{MAC: "XX:99", Port: "ether2", VID: 1}, {MAC: "WA:01", Port: "ether3_ap", VID: 1}}
 	got := merge(d, nil, nil)
-	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap"}}
+	want := []clientRow{{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", DHCP: true, StaticLease: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -266,7 +267,7 @@ func TestMergeClientsVLANFromLeaseServer(t *testing.T) {
 		DHCPServers: testServers,
 		VLANs:       testVLANs,
 	}
-	want := []clientRow{{MAC: "AA:10", Name: "tv", IP: "12.0.10.9", VLAN: 10}}
+	want := []clientRow{{MAC: "AA:10", Name: "tv", IP: "12.0.10.9", VLAN: 10, DHCP: true, StaticLease: true}}
 	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -276,7 +277,7 @@ func TestMergeClientsBoundLeaseAlone(t *testing.T) {
 	d := routeros.ClientData{
 		Leases: []routeros.Lease{{MAC: "AA:11", Address: "12.0.1.9", Comment: "NAS", HostName: "nas", Status: "bound", Server: "default_lan_dhcp"}},
 	}
-	want := []clientRow{{MAC: "AA:11", Name: "NAS", IP: "12.0.1.9"}}
+	want := []clientRow{{MAC: "AA:11", Name: "NAS", IP: "12.0.1.9", DHCP: true, StaticLease: true}}
 	if got := merge(d, nil, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -377,5 +378,128 @@ func TestConnKeyIncludesEndpoints(t *testing.T) {
 	b := conn("*1", "12.0.1.10", "2.2.2.2", 0, 0)
 	if connKey(a) == connKey(b) {
 		t.Fatal("reused id with new endpoints must be a new key")
+	}
+}
+
+func TestMergeClientsDHCPFlag(t *testing.T) {
+	d := mergeFixture()
+	d.Leases[0].Dynamic = false // laptop: static lease (reservation)
+	for i := 1; i < len(d.Leases); i++ {
+		d.Leases[i].Dynamic = true
+	}
+	got := map[string][2]bool{}
+	for _, r := range merge(d, nil, nil) {
+		got[r.MAC] = [2]bool{r.DHCP, r.StaticLease}
+	}
+	want := map[string][2]bool{"AA:01": {true, true}, "AA:02": {true, false},
+		"AA:06": {true, false}, "AA:08": {true, false}, "AA:07": {false, false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestIndexIPv6Order(t *testing.T) {
+	ns := []routeros.IPv6Neighbor{
+		{MAC: "AA:01", Address: "fe80::1", Status: "reachable"},
+		{MAC: "AA:01", Address: "fd00::1", Status: "stale"},
+		{MAC: "AA:01", Address: "2001:db8::20", Status: "stale"},
+		{MAC: "aa:01", Address: "2001:db8::3", Status: "delay"},
+		{MAC: "AA:01", Address: "2001:db8::3", Status: "stale"}, // duplicate
+		{MAC: "AA:01", Address: "2001:db8::9", Status: "failed"},
+		{MAC: "AA:01", Address: "2001:db8::a", Status: "incomplete"},
+		{MAC: "AA:02", Address: "2001:db8::2", Status: "reachable"},
+		{MAC: "AA:01", Address: "bogus", Status: "reachable"},
+		{MAC: "", Address: "2001:db8::5", Status: "stale"},
+	}
+	got := indexIPv6(ns)
+	want := map[string][]string{
+		"AA:01": {"2001:db8::3", "2001:db8::20", "fd00::1", "fe80::1"},
+		"AA:02": {"2001:db8::2"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestMergeClientsIPv6(t *testing.T) {
+	d := mergeFixture()
+	d.IPv6 = []routeros.IPv6Neighbor{
+		{MAC: "AA:07", Address: "fe80::7", Status: "stale"},
+		{MAC: "AA:01", Address: "2001:db8::1", Status: "reachable"},
+	}
+	got := map[string][]string{}
+	for _, r := range merge(d, nil, nil) {
+		got[r.MAC] = r.IPv6
+	}
+	want := map[string][]string{"AA:01": {"2001:db8::1"}, "AA:02": nil, "AA:06": nil, "AA:07": {"fe80::7"}, "AA:08": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestClientActivity(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	unk := routeros.Unknown
+	tests := []struct {
+		name    string
+		d       routeros.ClientData
+		traffic Bytes
+		want    time.Time
+	}{
+		{name: "nothing", want: time.Time{}},
+		{name: "download", traffic: Bytes{Rx: 1}, want: now},
+		{name: "upload", traffic: Bytes{Tx: 1}, want: now},
+		{name: "arp reachable", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:01", Address: "12.0.1.10", Status: "stale", Complete: true},
+			{MAC: "aa:01", Address: "12.0.1.11", Status: "reachable", Complete: true}}}, want: now},
+		{name: "arp stale/delay/probe", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:01", Status: "stale", Complete: true}, {MAC: "AA:01", Status: "delay", Complete: true},
+			{MAC: "AA:01", Status: "probe", Complete: true}}}, want: time.Time{}},
+		{name: "other mac reachable", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:02", Status: "reachable", Complete: true}}}, want: time.Time{}},
+		{name: "ipv6 reachable", d: routeros.ClientData{IPv6: []routeros.IPv6Neighbor{
+			{MAC: "AA:01", Address: "fe80::1", Status: "reachable"}}}, want: now},
+		{name: "ipv6 stale", d: routeros.ClientData{IPv6: []routeros.IPv6Neighbor{
+			{MAC: "AA:01", Address: "fe80::1", Status: "stale"}}}, want: time.Time{}},
+		{name: "wifi last activity", d: routeros.ClientData{Wifi: []routeros.WifiReg{
+			{MAC: "AA:01", LastActivity: 3 * time.Second}}}, want: now.Add(-3 * time.Second)},
+		{name: "wifi unknown", d: routeros.ClientData{Wifi: []routeros.WifiReg{
+			{MAC: "AA:01", LastActivity: unk}}}, want: time.Time{}},
+		{name: "lease recent", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: 20 * time.Second}}}, want: now.Add(-20 * time.Second)},
+		{name: "lease old", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: 2 * time.Hour}}}, want: now.Add(-2 * time.Hour)},
+		{name: "lease unknown", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: unk}}}, want: time.Time{}},
+		{name: "two leases, most recent wins", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "waiting", LastSeen: 3 * time.Hour},
+			{MAC: "AA:01", Status: "bound", LastSeen: 5 * time.Minute},
+			{MAC: "AA:01", Status: "bound", LastSeen: unk}}}, want: now.Add(-5 * time.Minute)},
+		{name: "latest signal wins", d: routeros.ClientData{
+			Leases: []routeros.Lease{{MAC: "AA:01", Status: "bound", LastSeen: 2 * time.Hour}},
+			Wifi:   []routeros.WifiReg{{MAC: "AA:01", LastActivity: 7 * time.Second}}}, want: now.Add(-7 * time.Second)},
+	}
+	for _, tc := range tests {
+		tab := indexClientTables(tc.d, nil)
+		if got := clientActivity("AA:01", tab, tc.traffic, now); !got.Equal(tc.want) {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIsActive(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		last time.Time
+		want bool
+	}{
+		{now, true},
+		{now.Add(-60 * time.Second), true},
+		{now.Add(-61 * time.Second), false},
+		{time.Time{}, false},
+	} {
+		if got := isActive(tc.last, now); got != tc.want {
+			t.Errorf("isActive(%v) = %v", tc.last, got)
+		}
 	}
 }

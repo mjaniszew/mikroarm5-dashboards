@@ -1,7 +1,9 @@
 package stats
 
 import (
+	"cmp"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +17,9 @@ type clientRow struct {
 	VLAN                     int // 0 = none
 	SSID                     string
 	Wireless                 bool
+	DHCP                     bool     // from a bound DHCP lease; false = static IP (ARP only)
+	StaticLease              bool     // DHCP from a static lease (reservation)
+	IPv6                     []string // best first, see indexIPv6
 }
 
 // clientTables indexes the router tables by upper-case MAC.
@@ -26,6 +31,12 @@ type clientTables struct {
 	vlans   map[string]int // interface name -> VLAN ID
 	servers map[string]string
 	bridges map[string]bool
+	ipv6    map[string][]string
+
+	// activity signals, see clientActivity
+	arpReach  map[string]bool          // MAC has a reachable ARP entry
+	ipv6Reach map[string]bool          // MAC has a reachable IPv6 neighbour entry
+	leaseSeen map[string]time.Duration // smallest known lease last-seen per MAC
 }
 
 func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
@@ -36,6 +47,21 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		vlans:   make(map[string]int, len(d.VLANs)),
 		servers: make(map[string]string, len(d.DHCPServers)),
 		bridges: make(map[string]bool, len(bridges)),
+		ipv6:    indexIPv6(d.IPv6),
+
+		arpReach:  map[string]bool{},
+		ipv6Reach: map[string]bool{},
+		leaseSeen: map[string]time.Duration{},
+	}
+	for _, a := range d.ARP {
+		if a.Status == "reachable" && a.MAC != "" {
+			t.arpReach[strings.ToUpper(a.MAC)] = true
+		}
+	}
+	for _, n := range d.IPv6 {
+		if n.Status == "reachable" && n.MAC != "" {
+			t.ipv6Reach[strings.ToUpper(n.MAC)] = true
+		}
 	}
 	for _, b := range bridges {
 		t.bridges[b] = true
@@ -44,6 +70,9 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		m := strings.ToUpper(l.MAC)
 		if prev, ok := t.names[m]; !ok || (prev.Status != "bound" && l.Status == "bound") {
 			t.names[m] = l
+		}
+		if prev, ok := t.leaseSeen[m]; l.LastSeen >= 0 && (!ok || l.LastSeen < prev) {
+			t.leaseSeen[m] = l.LastSeen
 		}
 	}
 	for _, h := range d.Hosts {
@@ -83,7 +112,12 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 // case-insensitive), then unnamed rows by IP.
 func mergeClients(d routeros.ClientData, wireless, bridges []string,
 	remembered map[string]PortSeen) ([]clientRow, map[string]string) {
-	t := indexClientTables(d, bridges)
+	return mergeIndexed(d, indexClientTables(d, bridges), wireless, remembered)
+}
+
+// mergeIndexed is mergeClients with the tables already indexed.
+func mergeIndexed(d routeros.ClientData, t clientTables, wireless []string,
+	remembered map[string]PortSeen) ([]clientRow, map[string]string) {
 	isAP := make(map[string]bool, len(wireless))
 	for _, n := range wireless {
 		isAP[n] = true
@@ -101,6 +135,7 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 			r.Interface = p.Port
 		}
 		r.Wireless = r.Wireless || isAP[r.Interface]
+		r.IPv6 = t.ipv6[r.MAC]
 		listed[r.MAC] = true
 		vlanOf[r.MAC] = r.VLAN
 		rows = append(rows, r)
@@ -116,7 +151,8 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 		if l.Status != "bound" || l.Address == "" || mac == "" || listed[mac] {
 			continue
 		}
-		add(clientRow{MAC: mac, IP: l.Address, Name: leaseName(l), VLAN: t.vlans[t.servers[l.Server]]})
+		add(clientRow{MAC: mac, IP: l.Address, Name: leaseName(l), VLAN: t.vlans[t.servers[l.Server]],
+			DHCP: true, StaticLease: !l.Dynamic})
 	}
 	for _, a := range d.ARP {
 		mac := strings.ToUpper(a.MAC)
@@ -138,6 +174,124 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 		ports[mac] = pickHost(t.hosts[mac], vlanOf[mac]).Port
 	}
 	return rows, ports
+}
+
+// activeWindow is how recent the last activity of an Active client is.
+const activeWindow = 60 * time.Second
+
+// clientActivity is the time of the latest activity of mac seen in this
+// poll, or zero with no signal: now for traffic since the previous poll or a
+// reachable ARP or IPv6 neighbour entry, now minus the Wi-Fi last-activity,
+// and now minus the DHCP lease last-seen.
+func clientActivity(mac string, t clientTables, traffic Bytes, now time.Time) time.Time {
+	if traffic.Rx > 0 || traffic.Tx > 0 || t.arpReach[mac] || t.ipv6Reach[mac] {
+		return now
+	}
+	var last time.Time
+	if w, ok := t.wifi[mac]; ok && w.LastActivity >= 0 {
+		last = now.Add(-w.LastActivity)
+	}
+	if d, ok := t.leaseSeen[mac]; ok {
+		if at := now.Add(-d); at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// updateLastSeen returns the last activity of each row: the latest of this
+// poll's signals and the stored time, clamped to now. With record set it
+// also stores it; while the router clock is not set (record false) only this
+// poll's signals are used, as stored times cannot be compared with now.
+// Must be called with c.st.mu held.
+func (c *Collector) updateLastSeen(rows []clientRow, t clientTables, perMAC map[string]Bytes,
+	now time.Time, record bool) map[string]time.Time {
+	stored := c.st.p.ClientLastSeen
+	out := make(map[string]time.Time, len(rows))
+	for _, r := range rows {
+		last := clientActivity(r.MAC, t, perMAC[r.MAC], now)
+		if !record {
+			out[r.MAC] = last
+			continue
+		}
+		if u, ok := stored[r.MAC]; ok {
+			if at := time.Unix(u, 0).In(now.Location()); at.After(last) {
+				last = at
+			}
+		}
+		if last.After(now) {
+			last = now
+		}
+		if !last.IsZero() {
+			last = last.Truncate(time.Second)
+			stored[r.MAC] = last.Unix()
+		}
+		out[r.MAC] = last
+	}
+	return out
+}
+
+// pruneLastSeen drops last-seen times older than keepDays or more than a day
+// ahead of now (a clock jump) and returns how many. It does nothing while
+// the router clock is not set.
+func pruneLastSeen(m map[string]int64, now time.Time) int {
+	if !clockPlausible(now) {
+		return 0
+	}
+	oldest, newest := now.AddDate(0, 0, -keepDays).Unix(), now.AddDate(0, 0, 1).Unix()
+	n := 0
+	for mac, u := range m {
+		if u < oldest || u > newest {
+			delete(m, mac)
+			n++
+		}
+	}
+	return n
+}
+
+// isActive reports whether last is within activeWindow of now.
+func isActive(last, now time.Time) bool {
+	return !last.IsZero() && now.Sub(last) <= activeWindow
+}
+
+// indexIPv6 maps upper-case MAC to its IPv6 neighbour addresses, without
+// failed/incomplete entries, unparsable addresses and duplicates: global
+// addresses first, then unique local (fc00::/7), then link-local, each group
+// in numeric order.
+func indexIPv6(ns []routeros.IPv6Neighbor) map[string][]string {
+	byMAC := map[string][]netip.Addr{}
+	for _, n := range ns {
+		mac := strings.ToUpper(n.MAC)
+		if mac == "" || n.Status == "failed" || n.Status == "incomplete" {
+			continue
+		}
+		a, err := netip.ParseAddr(n.Address)
+		if err != nil || !a.Is6() || a.Is4In6() || slices.Contains(byMAC[mac], a) {
+			continue
+		}
+		byMAC[mac] = append(byMAC[mac], a)
+	}
+	rank := func(a netip.Addr) int {
+		switch {
+		case a.IsLinkLocalUnicast():
+			return 2
+		case a.IsPrivate(): // fc00::/7
+			return 1
+		}
+		return 0
+	}
+	out := make(map[string][]string, len(byMAC))
+	for mac, as := range byMAC {
+		slices.SortFunc(as, func(a, b netip.Addr) int {
+			return cmp.Or(cmp.Compare(rank(a), rank(b)), a.Compare(b))
+		})
+		ss := make([]string, len(as))
+		for i, a := range as {
+			ss[i] = a.String()
+		}
+		out[mac] = ss
+	}
+	return out
 }
 
 // leaseName is the lease comment, else its host name.
@@ -277,7 +431,8 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd routeros.ClientData, bridges []string, record bool) {
 	st := c.st
 	pruneClientPorts(st.p.ClientPorts, cutoff, latest) // an expired port is not used
-	rows, ports := mergeClients(cd, st.p.Settings.WirelessInterfaces, bridges, st.p.ClientPorts)
+	tables := indexClientTables(cd, bridges)
+	rows, ports := mergeIndexed(cd, tables, st.p.Settings.WirelessInterfaces, st.p.ClientPorts)
 	if record { // no 1970 days while the router clock is not set
 		updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff, latest)
 	}
@@ -314,6 +469,9 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	isCurrent := func(mac string) bool { return current[mac] }
 	capDaily(st.p.ClientDaily, maxClientMACs, isCurrent)
 	capPorts(st.p.ClientPorts, maxClientPorts, isCurrent)
+	lastSeen := c.updateLastSeen(rows, tables, perMAC, now, record)
+	pruneLastSeen(st.p.ClientLastSeen, now)
+	capLastSeen(st.p.ClientLastSeen, maxClientMACs, isCurrent)
 
 	var elapsed float64
 	if !baseline {
@@ -322,7 +480,9 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	views := make([]ClientView, 0, len(rows))
 	for _, r := range rows {
 		v := ClientView{MAC: r.MAC, Name: r.Name, IP: r.IP, Interface: r.Interface,
-			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless}
+			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless,
+			IPv6: r.IPv6, DHCP: r.DHCP, StaticLease: r.StaticLease,
+			LastSeen: lastSeen[r.MAC], Active: isActive(lastSeen[r.MAC], now)}
 		if b := perMAC[r.MAC]; elapsed > 0 {
 			v.RxBps = float64(b.Rx) * bitsPerB / elapsed
 			v.TxBps = float64(b.Tx) * bitsPerB / elapsed

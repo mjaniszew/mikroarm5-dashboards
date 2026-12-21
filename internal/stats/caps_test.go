@@ -142,12 +142,15 @@ func TestClientMapsBoundedOverLongRun(t *testing.T) {
 		e.c.setClients(hourClients(h, perHour), nil)
 		e.tick(t, time.Hour)
 		p := e.st.Export()
-		if len(p.ClientDaily) > maxClientMACs || len(p.ClientPorts) > maxClientPorts {
-			t.Fatalf("hour %d: %d MACs, %d ports", h, len(p.ClientDaily), len(p.ClientPorts))
+		if len(p.ClientDaily) > maxClientMACs || len(p.ClientPorts) > maxClientPorts || len(p.ClientLastSeen) > maxClientMACs {
+			t.Fatalf("hour %d: %d MACs, %d ports, %d last seen", h, len(p.ClientDaily), len(p.ClientPorts), len(p.ClientLastSeen))
 		}
 		for _, l := range hourClients(h, perHour).Leases {
 			if _, ok := p.ClientPorts[l.MAC]; !ok {
 				t.Fatalf("hour %d: current client %s port evicted", h, l.MAC)
+			}
+			if _, ok := p.ClientLastSeen[l.MAC]; !ok {
+				t.Fatalf("hour %d: current client %s last seen evicted", h, l.MAC)
 			}
 			if _, ok := p.ClientDaily[l.MAC]; h > 0 && !ok {
 				t.Fatalf("hour %d: current client %s history evicted", h, l.MAC)

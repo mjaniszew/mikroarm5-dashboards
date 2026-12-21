@@ -24,7 +24,9 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - the data is sampled by the app on every poll, kept for max 30 days and saved to the data volume every 30 minutes by default
   - the 95th percentile is exact for POLL_INTERVAL of about 1 s or longer; with faster polling the peak graph shows the 16th highest poll in each 5 min, slightly above the 95th percentile
 4. Clients page:
-  - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client name (from DHCP lease comment or host name), IP address, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
+  - two tables, Wired clients and Wireless clients, listing devices currently connected to the local network, containing data: client details (name from DHCP lease comment or host name, and MAC address below it), IP, status, interface, VLAN ID, Wi-Fi name (wireless only, when known), current IN and OUT speed (from the client's point of view), and summarised data downloaded and uploaded for last 30 days
+  - IP column: IPv4 address, below it the IPv6 address in a dimmed colour (global address preferred, `No IPv6` when the router knows none) and a `DHCP` / `Static` badge next to them, or under them on narrow screens; `DHCP` means the client has a bound lease on the router's DHCP server (static leases included), `Static` means the address is configured on the device
+  - Status column: `Active` / `Inactive` badge and `Last seen` time; a client is active when it showed activity in the past 60 seconds: traffic through the router, a reachable ARP or IPv6 neighbour entry, Wi-Fi activity or a DHCP message; last seen is kept on the data volume for 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
   - an empty list shows "No Wired Clients" / "No Wireless Clients"
 5. System page:

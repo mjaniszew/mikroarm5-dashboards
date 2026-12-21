@@ -12,7 +12,7 @@ import (
 // bound is the cap plus the size of the router's current host or interface
 // table. Variables so tests can lower them.
 var (
-	maxClientMACs  = 2048 // ClientDaily
+	maxClientMACs  = 2048 // ClientDaily, ClientLastSeen
 	maxClientPorts = 4096 // ClientPorts
 	maxDailyIfaces = 256  // Daily
 )
@@ -36,11 +36,19 @@ func capPorts(m map[string]PortSeen, n int, keep func(string) bool) int {
 	return capBy(m, n, keep, func(p PortSeen) string { return p.Day })
 }
 
-func capBy[V any](m map[string]V, n int, keep func(string) bool, lastSeen func(V) string) int {
+// capLastSeen is capDaily for the client last-seen times.
+func capLastSeen(m map[string]int64, n int, keep func(string) bool) int {
+	return capBy(m, n, keep, func(u int64) int64 { return u })
+}
+
+func capBy[V any, L cmp.Ordered](m map[string]V, n int, keep func(string) bool, lastSeen func(V) L) int {
 	if len(m) <= n {
 		return 0
 	}
-	type cand struct{ key, last string }
+	type cand struct {
+		key  string
+		last L
+	}
 	cands := make([]cand, 0, len(m))
 	for k, v := range m {
 		if keep == nil || !keep(k) {

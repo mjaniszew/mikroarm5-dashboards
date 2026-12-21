@@ -78,6 +78,8 @@ import json,sys
 d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("totalRxBps",0)>0 else 1)
 PY
 pass "dashboard stale=false, totalRxBps>0"
+grep -Eq '"uptime": *"[0-9]+ days? [0-9]{2}:[0-5][0-9]:[0-5][0-9]"' "$PROOF/dashboard.json" || { grep uptime "$PROOF/dashboard.json"; fail "uptime not 'N days HH:MM:SS'"; }
+pass "dashboard uptime $(grep -o '"uptime": *"[^"]*"' "$PROOF/dashboard.json")"
 
 echo "== web refresh follows POLL_INTERVAL=2s"
 curl -sf -b "$JAR" "$BASE/" | grep -q 'data-poll-ms="2000"' || fail "home page lacks data-poll-ms=\"2000\""
@@ -142,6 +144,30 @@ ok=ok and any(c.get("rxBps",0)>0 for c in (d.get("wired") or [])+(d.get("wireles
 sys.exit(0 if ok else 1)
 PY2
 pass "/api/clients wired>0, wireless>0, stale=false, some rxBps>0"
+python3 - "$TMP/clients.json" <<'PY2' || { cat "$PROOF/clients.json"; fail "client details checks"; }
+import json,sys
+d=json.load(open(sys.argv[1]))
+cs=(d.get("wired") or [])+(d.get("wireless") or [])
+by={c["mac"]:c for c in cs}
+keys=("mac","name","ip","ipv6","dhcp","staticLease","active","lastSeen","lastSeenAgo")
+bad=[c["mac"] for c in cs if not all(k in c for k in keys)]
+bad+=[c["mac"] for c in cs if c["active"]!=(c["lastSeenAgo"] is not None and c["lastSeenAgo"]<=60)]
+ok=not bad and any(c["dhcp"] for c in cs) and any(not c["dhcp"] for c in cs) and any(c["staticLease"] for c in cs)
+ok=ok and by.get("02:00:00:00:00:02",{}).get("ipv6")==["2001:db8:1::249","fd00::249"]
+ok=ok and by.get("02:00:00:00:00:05",{}).get("ipv6")==["2001:db8:10::250","fe80::5"]
+ok=ok and any(c["ipv6"]==[] for c in cs)
+tv=by.get("02:00:00:00:00:08",{}); sw=by.get("02:00:00:00:00:04",{})
+ok=ok and tv.get("active") is False and (tv.get("lastSeenAgo") or 0)>=7000 and tv.get("dhcp") is True
+ok=ok and sw.get("active") is True and sw.get("dhcp") is False and sw.get("ip")=="12.0.1.240"
+print("clients:",[(c["mac"][-2:],c["ip"],"DHCP" if c["dhcp"] else "Static",c["ipv6"][:1],"Active" if c["active"] else "Inactive",c["lastSeenAgo"]) for c in cs])
+if bad: print("bad:",bad)
+sys.exit(0 if ok else 1)
+PY2
+pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent"
+curl -sf -b "$JAR" "$BASE/clients" > "$TMP/clients.html" || fail "clients page"
+grep -q '<th>Client Details</th><th>IP</th><th>Status</th>' "$TMP/clients.html" || fail "clients page headers"
+grep -q 'class="ico-router"' "$TMP/clients.html" || fail "clients icon"
+pass "clients page: Client Details / IP / Status headers and router icon"
 curl -sf -b "$JAR" "$BASE/api/dashboard" > "$TMP/dash3.json"
 python3 - "$TMP/dash3.json" "$TMP/clients.json" <<'PY2' || fail "dashboard client counts mismatch"
 import json,sys
@@ -236,7 +262,8 @@ echo "stop took ${elapsed}s, exit code $code"
 [ "$elapsed" -lt 10 ] || fail "stop took ${elapsed}s"
 [ "$code" != 137 ] || fail "container was killed"
 docker logs "$APP" 2>&1 | tail -5
-docker logs "$APP" 2>&1 | grep -qi shut || fail "no shutdown message in logs"
+# grep -q exits on the first match; with pipefail the SIGPIPE to docker logs would fail the check
+docker logs "$APP" 2>&1 | grep -i shut >/dev/null || fail "no shutdown message in logs"
 pass "graceful shutdown"
 
 echo "== retention (RETENTION_CHECK_INTERVAL=1m)"

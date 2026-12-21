@@ -198,7 +198,7 @@ func TestDashboardJSON(t *testing.T) {
 	if got := strings.Join(keys(m), ","); got != want {
 		t.Fatalf("keys %s", got)
 	}
-	if m["identity"] != "hEXer" || m["board"] != "hEX S" || m["version"] != "7.25.3" || m["uptime"] != "1h46m58s" {
+	if m["identity"] != "hEXer" || m["board"] != "hEX S" || m["version"] != "7.25.3" || m["uptime"] != "0 days 01:46:58" {
 		t.Fatalf("%v", m)
 	}
 	if m["cpu"].(float64) != 13 || m["cpuCount"].(float64) != 2 || m["temperatureC"].(float64) != 53 {
@@ -418,7 +418,7 @@ func TestClientsJSON(t *testing.T) {
 		t.Fatalf("wired %v wireless %v", wired, m["wireless"])
 	}
 	lap := wired[0].(map[string]any)
-	if got := strings.Join(keys(lap), ","); got != "interface,ip,mac,name,rx30d,rxBps,ssid,tx30d,txBps,vlan" {
+	if got := strings.Join(keys(lap), ","); got != "active,dhcp,interface,ip,ipv6,lastSeen,lastSeenAgo,mac,name,rx30d,rxBps,ssid,staticLease,tx30d,txBps,vlan" {
 		t.Fatalf("item keys %s", got)
 	}
 	if lap["name"] != "laptop" || lap["ip"] != "12.0.1.10" || lap["interface"] != "ether2" ||
@@ -431,6 +431,36 @@ func TestClientsJSON(t *testing.T) {
 	}
 	if lap["rx30d"].(float64) != 100_000 || lap["tx30d"].(float64) != 10_000 {
 		t.Fatalf("30d %v", lap)
+	}
+}
+
+func TestClientsActivityJSON(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	v := buildClients(stats.Snapshot{ClientsAt: now, Clients: []stats.ClientView{
+		{MAC: "a"},
+		{MAC: "b", IPv6: []string{"2001:db8::1", "fe80::1"}, DHCP: true, StaticLease: true,
+			LastSeen: now.Add(-90 * time.Second)},
+		{MAC: "c", DHCP: true, Active: true, LastSeen: now.Add(time.Second)}, // ahead of the snapshot
+	}})
+	b, err := json.Marshal(v.Wired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	a, bb, c := got[0], got[1], got[2]
+	if ip, ok := a["ipv6"].([]any); !ok || len(ip) != 0 || a["lastSeen"] != "" || a["lastSeenAgo"] != nil ||
+		a["dhcp"] != false || a["staticLease"] != false || a["active"] != false {
+		t.Errorf("a %v", a)
+	}
+	if ip := bb["ipv6"].([]any); len(ip) != 2 || ip[0] != "2001:db8::1" || bb["dhcp"] != true || bb["staticLease"] != true ||
+		bb["lastSeen"] != "2026-12-21T11:58:30Z" || bb["lastSeenAgo"] != 90.0 || bb["active"] != false {
+		t.Errorf("b %v", bb)
+	}
+	if c["lastSeenAgo"] != 0.0 || c["active"] != true {
+		t.Errorf("c %v", c)
 	}
 }
 
@@ -708,6 +738,27 @@ func TestClientsPage(t *testing.T) {
 	}
 	if strings.Count(body, "<th>Wi-Fi</th>") != 1 {
 		t.Error("Wi-Fi column should appear only in the wireless table")
+	}
+	for _, h := range []string{"<th>Client Details</th><th>IP</th><th>Status</th><th>Interface</th>"} {
+		if strings.Count(body, h) != 2 {
+			t.Errorf("both tables need %q", h)
+		}
+	}
+	if strings.Contains(body, "<th>Name</th>") {
+		t.Error("Name column must be renamed to Client Details")
+	}
+}
+
+func TestClientsIcon(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/clients", nil), c).Body.String()
+	// menu link and page title both use the icon
+	if n := strings.Count(body, `class="ico-router"`); n != 2 {
+		t.Errorf("router icon count %d", n)
+	}
+	if strings.Contains(body, `circle cx="9" cy="8"`) {
+		t.Error("old people icon still used")
 	}
 }
 
@@ -1069,5 +1120,24 @@ func TestAppJSWANNoRecentOutage(t *testing.T) {
 	}
 	if strings.Contains(js, "|| 'never'") {
 		t.Error("app.js still shows 'never' for an empty last down")
+	}
+}
+
+func TestFmtUptime(t *testing.T) {
+	for _, c := range []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, "0 days 00:00:00"},
+		{59*time.Second + 600*time.Millisecond, "0 days 00:01:00"},
+		{1*time.Hour + 46*time.Minute + 58*time.Second, "0 days 01:46:58"},
+		{24 * time.Hour, "1 day 00:00:00"},
+		{237*time.Hour + 53*time.Minute + 36*time.Second, "9 days 21:53:36"},
+		{365*24*time.Hour + 12*time.Hour + 34*time.Minute + 24*time.Second, "365 days 12:34:24"},
+		{-time.Second, "0 days 00:00:00"},
+	} {
+		if got := fmtUptime(c.in); got != c.want {
+			t.Errorf("fmtUptime(%v) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }

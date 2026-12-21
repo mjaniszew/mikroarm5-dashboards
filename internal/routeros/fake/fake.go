@@ -2,6 +2,7 @@
 package fake
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -44,8 +45,9 @@ type Resource struct {
 	Uptime, Version, Board, Arch         string
 }
 
-// WifiReg is one fake Wi-Fi registration table entry.
-type WifiReg struct{ MAC, Interface, SSID string }
+// WifiReg is one fake Wi-Fi registration table entry. LastActivity is a
+// RouterOS duration, "20ms" when empty.
+type WifiReg struct{ MAC, Interface, SSID, LastActivity string }
 
 // conn is one fake connection-tracking entry.
 type conn struct {
@@ -57,12 +59,14 @@ type conn struct {
 // an AP on ether3_ap and a managed switch on ether5_sw.
 var (
 	fakeLeases = []map[string]string{
-		lease("*34", "02:00:00:00:00:01", "12.0.1.251", "phone", "", "bound", "default_lan_dhcp"),
-		lease("*39", "02:00:00:00:00:02", "12.0.1.249", "pihole", "", "bound", "default_lan_dhcp"),
-		lease("*3D", "02:00:00:00:00:05", "12.0.10.250", "laptop", "Work laptop", "bound", "sec_lan_dhcp"),
-		lease("*40", "02:00:00:00:00:03", "12.0.10.247", "tablet", "", "bound", "sec_lan_dhcp"),
-		lease("*3A", "02:00:00:00:00:06", "12.0.20.254", "iot-plug", "", "bound", "iot_lan_dhcp"),
-		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting", "default_lan_dhcp"),
+		lease("*34", "02:00:00:00:00:01", "12.0.1.251", "phone", "", "bound", "default_lan_dhcp", "8s", true),
+		lease("*39", "02:00:00:00:00:02", "12.0.1.249", "pihole", "", "bound", "default_lan_dhcp", "2m10s", false),
+		lease("*3D", "02:00:00:00:00:05", "12.0.10.250", "laptop", "Work laptop", "bound", "sec_lan_dhcp", "45s", false),
+		lease("*40", "02:00:00:00:00:03", "12.0.10.247", "tablet", "", "bound", "sec_lan_dhcp", "1m30s", true),
+		lease("*3A", "02:00:00:00:00:06", "12.0.20.254", "iot-plug", "", "bound", "iot_lan_dhcp", "4m", true),
+		lease("*41", "02:00:00:00:00:07", "12.0.1.247", "printer", "", "waiting", "default_lan_dhcp", "3d2h", false),
+		// idle: bound lease, stale ARP, no connections
+		lease("*42", "02:00:00:00:00:08", "12.0.1.236", "smart-tv", "", "bound", "default_lan_dhcp", "2h3m", true),
 	}
 	fakeDHCPServers = []map[string]string{
 		{".id": "*1", "name": "default_lan_dhcp", "interface": "lan_bridge"},
@@ -77,6 +81,9 @@ var (
 		arp("*5", "02:00:00:00:00:06", "12.0.20.254", "vlan20", "delay", true),
 		arp("*6", "02:00:00:00:00:0A", "192.168.0.1", "lte1", "stale", true),
 		arp("*7", "", "12.0.1.247", "lan_bridge", "failed", false),
+		// static IP (the managed switch on ether5_sw), no lease, no connections
+		arp("*8", "02:00:00:00:00:04", "12.0.1.240", "lan_bridge", "reachable", true),
+		arp("*9", "02:00:00:00:00:08", "12.0.1.236", "lan_bridge", "stale", true),
 	}
 	fakeHosts = []map[string]string{
 		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
@@ -89,6 +96,15 @@ var (
 		host("*5F", "02:00:00:00:00:05", "ether4_sw", "1", false),
 		host("*6B", "02:00:00:00:00:05", "ether4_sw", "10", false),
 		host("*66", "02:00:00:00:00:06", "ether4_sw", "20", false),
+		host("*67", "02:00:00:00:00:08", "ether5_sw", "1", false),
+	}
+	fakeIPv6 = []map[string]string{
+		neighbor("*1", "02:00:00:00:00:05", "2001:db8:10::250", "vlan10", "reachable"),
+		neighbor("*2", "02:00:00:00:00:05", "fe80::5", "vlan10", "stale"),
+		neighbor("*3", "02:00:00:00:00:02", "fd00::249", "lan_bridge", "stale"),
+		neighbor("*4", "02:00:00:00:00:02", "2001:db8:1::249", "lan_bridge", "stale"),
+		neighbor("*5", "02:00:00:00:00:01", "fe80::1", "lan_bridge", "stale"),
+		neighbor("*6", "", "2001:db8:1::99", "lan_bridge", "failed"),
 	}
 	fakeVLANs = []map[string]string{
 		{".id": "*A", "name": "vlan10", "vlan-id": "10"},
@@ -96,9 +112,9 @@ var (
 	}
 )
 
-func lease(id, mac, addr, host, comment, status, server string) map[string]string {
+func lease(id, mac, addr, host, comment, status, server, lastSeen string, dynamic bool) map[string]string {
 	m := map[string]string{".id": id, "mac-address": mac, "address": addr, "status": status,
-		"server": server, "disabled": "false"}
+		"server": server, "disabled": "false", "last-seen": lastSeen, "dynamic": strconv.FormatBool(dynamic)}
 	if status == "bound" {
 		m["active-mac-address"], m["active-address"], m["active-server"] = mac, addr, server
 	}
@@ -107,6 +123,15 @@ func lease(id, mac, addr, host, comment, status, server string) map[string]strin
 	}
 	if comment != "" {
 		m["comment"] = comment
+	}
+	return m
+}
+
+func neighbor(id, mac, addr, iface, status string) map[string]string {
+	m := map[string]string{".id": id, "address": addr, "interface": iface, "status": status,
+		"invalid": "false", "disabled": "false"}
+	if mac != "" {
+		m["mac-address"] = mac
 	}
 	return m
 }
@@ -461,6 +486,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		body = fakeARP
 	case "/rest/interface/bridge/host":
 		body = fakeHosts
+	case "/rest/ipv6/neighbor":
+		body = fakeIPv6
 	case "/rest/interface/vlan":
 		body = fakeVLANs
 	case "/rest/interface/wifi/registration-table":
@@ -468,6 +495,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		for i, x := range r.wifi {
 			list = append(list, map[string]string{
 				".id": "*" + strconv.Itoa(i+1), "mac-address": x.MAC, "interface": x.Interface, "ssid": x.SSID,
+				"last-activity": cmp.Or(x.LastActivity, "20ms"),
 			})
 		}
 		body = list

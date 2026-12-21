@@ -633,8 +633,10 @@ func TestClientsHappyPathAndFailure(t *testing.T) {
 	e := newEnv(t, eth(0, 0))
 	e.c.setClients(clientA(100, 1000), nil)
 	s := e.tick(t, 0)
-	want := ClientView{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether3_ap"}
-	if v := findClient(t, s, "AA:01"); v != want {
+	// clientA's lease has a zero LastSeen (a DHCP message just now) and no Dynamic flag
+	want := ClientView{MAC: "AA:01", Name: "laptop", IP: "12.0.1.10", Interface: "ether3_ap",
+		DHCP: true, StaticLease: true, Active: true, LastSeen: e.now}
+	if v := findClient(t, s, "AA:01"); !reflect.DeepEqual(v, want) {
 		t.Fatalf("baseline %+v", v)
 	}
 	if s.ClientsAt != e.now || s.ClientsError != "" {
@@ -802,17 +804,24 @@ func watchTick(host string) routeros.ClientData {
 	return d
 }
 
+// basicView drops the IPv6, DHCP and activity fields so a test can compare
+// the rest of a view.
+func basicView(v ClientView) ClientView {
+	v.IPv6, v.DHCP, v.StaticLease, v.Active, v.LastSeen = nil, false, false, false, time.Time{}
+	return v
+}
+
 func TestClientsRememberedPortAcrossTicks(t *testing.T) {
 	e := newEnv(t, eth(0, 0), routeros.Interface{Name: "lan_bridge", Type: "bridge", Running: true})
 	e.st.SetSettings(SettingsInput{Wireless: ptr("ether3_ap")})
 	want := ClientView{MAC: "WA:01", Name: "Watch", IP: "12.0.1.243", Interface: "ether3_ap", Wireless: true}
 
 	e.c.setClients(watchTick("ether3_ap"), nil)
-	if v := findClient(t, e.tick(t, 0), "WA:01"); v != want {
+	if v := findClient(t, e.tick(t, 0), "WA:01"); !reflect.DeepEqual(basicView(v), want) {
 		t.Fatalf("tick 1 %+v", v)
 	}
 	e.c.setClients(watchTick(""), nil)
-	if v := findClient(t, e.tick(t, 5*time.Second), "WA:01"); v != want {
+	if v := findClient(t, e.tick(t, 5*time.Second), "WA:01"); !reflect.DeepEqual(basicView(v), want) {
 		t.Fatalf("tick 2 %+v", v)
 	}
 	today := e.now.Format("2006-01-02")
@@ -833,7 +842,7 @@ func TestClientsRememberedPortAcrossTicks(t *testing.T) {
 	e2.now = e.now
 	e2.st.Import(loaded)
 	e2.c.setClients(watchTick(""), nil)
-	if v := findClient(t, e2.tick(t, time.Minute), "WA:01"); v != want {
+	if v := findClient(t, e2.tick(t, time.Minute), "WA:01"); !reflect.DeepEqual(basicView(v), want) {
 		t.Fatalf("after restart %+v", v)
 	}
 
