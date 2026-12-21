@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
 const (
-	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,server,active-server,disabled"
+	pathLeases = "/ip/dhcp-server/lease?.proplist=mac-address,active-mac-address,address,active-address,host-name,comment,status,server,active-server,disabled,dynamic,last-seen"
 	pathDHCP   = "/ip/dhcp-server?.proplist=name,interface"
 	pathARP    = "/ip/arp?.proplist=address,mac-address,interface,status,complete,invalid,disabled"
 	pathHosts  = "/interface/bridge/host?.proplist=mac-address,on-interface,interface,vid,local,invalid,disabled"
 	pathVLANs  = "/interface/vlan?.proplist=name,vlan-id"
-	pathWifi   = "/interface/wifi/registration-table?.proplist=mac-address,interface,ssid"
+	pathWifi   = "/interface/wifi/registration-table?.proplist=mac-address,interface,ssid,last-activity"
 	pathConns  = "/ip/firewall/connection?.proplist=.id,src-address,reply-src-address,orig-bytes,repl-bytes"
 )
 
@@ -47,7 +48,8 @@ func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 			MAC:      normMAC(firstNonEmpty(m["active-mac-address"], m["mac-address"])),
 			Address:  firstNonEmpty(m["active-address"], m["address"]),
 			HostName: m["host-name"], Comment: m["comment"], Status: m["status"],
-			Server: firstNonEmpty(m["active-server"], m["server"]),
+			Server:  firstNonEmpty(m["active-server"], m["server"]),
+			Dynamic: m["dynamic"] == "true", LastSeen: optDuration(m["last-seen"]),
 		})
 	}
 	d.DHCPServers = make([]DHCPServer, 0, len(servers))
@@ -88,7 +90,8 @@ func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 	}
 	d.Wifi = make([]WifiReg, 0, len(wifi))
 	for _, m := range wifi {
-		d.Wifi = append(d.Wifi, WifiReg{MAC: normMAC(m["mac-address"]), Interface: m["interface"], SSID: m["ssid"]})
+		d.Wifi = append(d.Wifi, WifiReg{MAC: normMAC(m["mac-address"]), Interface: m["interface"], SSID: m["ssid"],
+			LastActivity: optDuration(m["last-activity"])})
 	}
 	d.Conns = make([]Connection, 0, len(conns))
 	for _, m := range conns {
@@ -106,6 +109,19 @@ func (c *HTTPClient) Clients(ctx context.Context) (ClientData, error) {
 		})
 	}
 	return d, nil
+}
+
+// optDuration parses an optional RouterOS duration. "", "never" and bad
+// values yield Unknown, so one odd row never fails the whole poll.
+func optDuration(s string) time.Duration {
+	if s == "" || s == "never" {
+		return Unknown
+	}
+	d, err := parseUptime(s)
+	if err != nil {
+		return Unknown
+	}
+	return d
 }
 
 func skipRow(m map[string]string) bool { return m["invalid"] == "true" || m["disabled"] == "true" }

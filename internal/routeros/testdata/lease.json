@@ -9,7 +9,9 @@
   "host-name": "phone",
   "mac-address": "02:00:00:00:00:01",
   "server": "default_lan_dhcp",
-  "status": "bound"
+  "status": "bound",
+  "last-seen": "12s",
+  "dynamic": "true"
  },
  {
   ".id": "*39",
@@ -21,7 +23,9 @@
   "host-name": "pihole",
   "mac-address": "02:00:00:00:00:02",
   "server": "default_lan_dhcp",
-  "status": "bound"
+  "status": "bound",
+  "last-seen": "2h15m54s",
+  "dynamic": "false"
  },
  {
   ".id": "*3D",
@@ -34,7 +38,9 @@
   "host-name": "laptop",
   "mac-address": "02:00:00:00:00:05",
   "server": "sec_lan_dhcp",
-  "status": "bound"
+  "status": "bound",
+  "last-seen": "never",
+  "dynamic": "false"
  },
  {
   ".id": "*3A",
@@ -46,7 +52,8 @@
   "host-name": "iot-plug",
   "mac-address": "02:00:00:00:00:06",
   "server": "iot_lan_dhcp",
-  "status": "bound"
+  "status": "bound",
+  "dynamic": "true"
  },
  {
   ".id": "*41",
@@ -55,7 +62,9 @@
   "host-name": "printer",
   "mac-address": "02:00:00:00:00:07",
   "server": "default_lan_dhcp",
-  "status": "waiting"
+  "status": "waiting",
+  "last-seen": "3d19h44m2s",
+  "dynamic": "false"
  },
  {
   ".id": "*4C",
@@ -64,6 +73,8 @@
   "host-name": "old-tv",
   "mac-address": "02:00:00:00:00:08",
   "server": "sec_lan_dhcp",
-  "status": "waiting"
+  "status": "waiting",
+  "last-seen": "1w",
+  "dynamic": "false"
  }
 ]

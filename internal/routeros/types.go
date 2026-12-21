@@ -89,9 +89,17 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("routeros: GET %s: HTTP %d", e.Path, e.Status)
 }
 
+// Unknown marks a duration the router did not report: absent, "never" or
+// unparsable.
+const Unknown time.Duration = -1
+
 // Lease is one /ip/dhcp-server/lease row. MAC, Address and Server prefer the
 // active-* fields. MAC is upper case. Server is the DHCP server name.
-type Lease struct{ MAC, Address, HostName, Comment, Status, Server string }
+type Lease struct {
+	MAC, Address, HostName, Comment, Status, Server string
+	Dynamic                                         bool          // false for a static lease (reservation)
+	LastSeen                                        time.Duration // since the last DHCP message, or Unknown
+}
 
 // DHCPServer is one /ip/dhcp-server row: the server name and the interface
 // it serves.
@@ -117,7 +125,10 @@ type VLAN struct {
 }
 
 // WifiReg is one /interface/wifi/registration-table row.
-type WifiReg struct{ MAC, Interface, SSID string }
+type WifiReg struct {
+	MAC, Interface, SSID string
+	LastActivity         time.Duration // since the last frame from the client, or Unknown
+}
 
 // Connection is one /ip/firewall/connection row.
 type Connection struct {

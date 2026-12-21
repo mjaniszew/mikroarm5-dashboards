@@ -3,6 +3,7 @@
   ".id": "*1",
   "interface": "wifi1",
   "mac-address": "02:00:00:00:00:09",
-  "ssid": "HomeNet"
+  "ssid": "HomeNet",
+  "last-activity": "1s180ms"
  }
 ]

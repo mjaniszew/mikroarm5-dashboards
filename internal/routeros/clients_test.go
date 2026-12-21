@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestClientsParsesAllTables(t *testing.T) {
@@ -17,11 +18,16 @@ func TestClientsParsesAllTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLeases := []Lease{
-		{MAC: "02:00:00:00:00:01", Address: "12.0.1.251", HostName: "phone", Status: "bound", Server: "default_lan_dhcp"},
-		{MAC: "02:00:00:00:00:02", Address: "12.0.1.249", HostName: "pihole", Status: "bound", Server: "default_lan_dhcp"},
-		{MAC: "02:00:00:00:00:05", Address: "12.0.10.250", HostName: "laptop", Comment: "Work laptop", Status: "bound", Server: "sec_lan_dhcp"},
-		{MAC: "02:00:00:00:00:06", Address: "12.0.20.254", HostName: "iot-plug", Status: "bound", Server: "iot_lan_dhcp"},
-		{MAC: "02:00:00:00:00:07", Address: "12.0.1.247", HostName: "printer", Status: "waiting", Server: "default_lan_dhcp"},
+		{MAC: "02:00:00:00:00:01", Address: "12.0.1.251", HostName: "phone", Status: "bound", Server: "default_lan_dhcp",
+			Dynamic: true, LastSeen: 12 * time.Second},
+		{MAC: "02:00:00:00:00:02", Address: "12.0.1.249", HostName: "pihole", Status: "bound", Server: "default_lan_dhcp",
+			LastSeen: 2*time.Hour + 15*time.Minute + 54*time.Second},
+		{MAC: "02:00:00:00:00:05", Address: "12.0.10.250", HostName: "laptop", Comment: "Work laptop", Status: "bound", Server: "sec_lan_dhcp",
+			LastSeen: Unknown},
+		{MAC: "02:00:00:00:00:06", Address: "12.0.20.254", HostName: "iot-plug", Status: "bound", Server: "iot_lan_dhcp",
+			Dynamic: true, LastSeen: Unknown},
+		{MAC: "02:00:00:00:00:07", Address: "12.0.1.247", HostName: "printer", Status: "waiting", Server: "default_lan_dhcp",
+			LastSeen: 3*24*time.Hour + 19*time.Hour + 44*time.Minute + 2*time.Second},
 	}
 	if !reflect.DeepEqual(d.Leases, wantLeases) {
 		t.Errorf("leases =\n%+v\nwant\n%+v", d.Leases, wantLeases)
@@ -58,7 +64,7 @@ func TestClientsParsesAllTables(t *testing.T) {
 	if want := []VLAN{{Name: "vlan10", ID: 10}, {Name: "vlan20", ID: 20}}; !reflect.DeepEqual(d.VLANs, want) {
 		t.Errorf("vlans = %+v", d.VLANs)
 	}
-	if want := []WifiReg{{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet"}}; !reflect.DeepEqual(d.Wifi, want) {
+	if want := []WifiReg{{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: 1180 * time.Millisecond}}; !reflect.DeepEqual(d.Wifi, want) {
 		t.Errorf("wifi = %+v", d.Wifi)
 	}
 	wantConns := []Connection{
@@ -81,11 +87,29 @@ func TestClientsLeaseFallsBackToPlainFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Lease{
-		{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.6", Status: "bound", Server: "new_dhcp"},
-		{MAC: "AA:BB:CC:00:00:03", Address: "12.0.1.7", Status: "waiting", Server: "old_dhcp"},
+		{MAC: "AA:BB:CC:00:00:02", Address: "12.0.1.6", Status: "bound", Server: "new_dhcp", LastSeen: Unknown},
+		{MAC: "AA:BB:CC:00:00:03", Address: "12.0.1.7", Status: "waiting", Server: "old_dhcp", LastSeen: Unknown},
 	}
 	if !reflect.DeepEqual(d.Leases, want) {
 		t.Errorf("leases = %+v", d.Leases)
+	}
+}
+
+func TestClientsOddDurationsAreUnknown(t *testing.T) {
+	c := newClient(fixtureServer(t, map[string]string{
+		"/rest/ip/dhcp-server/lease": `[{"mac-address":"aa:bb:cc:00:00:01","address":"12.0.1.5","status":"bound","last-seen":"x1"},
+			{"mac-address":"aa:bb:cc:00:00:02","address":"12.0.1.6","status":"bound","last-seen":"5m","dynamic":"true"}]`,
+		"/rest/interface/wifi/registration-table": `[{"mac-address":"02:00:00:00:00:09","last-activity":"soon"},{"mac-address":"02:00:00:00:00:0A"}]`,
+	}))
+	d, err := c.Clients(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Leases[0].LastSeen != Unknown || d.Leases[1].LastSeen != 5*time.Minute || !d.Leases[1].Dynamic || d.Leases[0].Dynamic {
+		t.Errorf("leases = %+v", d.Leases)
+	}
+	if d.Wifi[0].LastActivity != Unknown || d.Wifi[1].LastActivity != Unknown {
+		t.Errorf("wifi = %+v", d.Wifi)
 	}
 }
 
@@ -168,8 +192,12 @@ func TestClientsUsesProplist(t *testing.T) {
 	if q := queries["/rest/ip/dhcp-server"]; q != ".proplist=name,interface" {
 		t.Errorf("dhcp-server query %q", q)
 	}
-	if q := queries["/rest/ip/dhcp-server/lease"]; !strings.Contains(q, "active-server") || !strings.Contains(q, ",server") {
+	if q := queries["/rest/ip/dhcp-server/lease"]; !strings.Contains(q, "active-server") || !strings.Contains(q, ",server") ||
+		!strings.Contains(q, "last-seen") || !strings.Contains(q, "dynamic") {
 		t.Errorf("lease query %q", q)
+	}
+	if q := queries["/rest/interface/wifi/registration-table"]; !strings.Contains(q, "last-activity") {
+		t.Errorf("wifi query %q", q)
 	}
 	for p, q := range queries {
 		if !strings.HasPrefix(q, ".proplist=") {

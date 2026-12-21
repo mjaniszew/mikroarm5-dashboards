@@ -126,7 +126,7 @@ func TestFakeRouterClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d3.Wifi) != 1 || d3.Wifi[0] != (routeros.WifiReg{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet"}) {
+	if len(d3.Wifi) != 1 || d3.Wifi[0] != (routeros.WifiReg{MAC: "02:00:00:00:00:09", Interface: "wifi1", SSID: "HomeNet", LastActivity: routeros.Unknown}) {
 		t.Errorf("wifi = %+v", d3.Wifi)
 	}
 }
