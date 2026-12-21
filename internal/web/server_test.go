@@ -198,7 +198,7 @@ func TestDashboardJSON(t *testing.T) {
 	if got := strings.Join(keys(m), ","); got != want {
 		t.Fatalf("keys %s", got)
 	}
-	if m["identity"] != "hEXer" || m["board"] != "hEX S" || m["version"] != "7.25.3" || m["uptime"] != "1h46m58s" {
+	if m["identity"] != "hEXer" || m["board"] != "hEX S" || m["version"] != "7.25.3" || m["uptime"] != "0 days 01:46:58" {
 		t.Fatalf("%v", m)
 	}
 	if m["cpu"].(float64) != 13 || m["cpuCount"].(float64) != 2 || m["temperatureC"].(float64) != 53 {
@@ -1120,5 +1120,24 @@ func TestAppJSWANNoRecentOutage(t *testing.T) {
 	}
 	if strings.Contains(js, "|| 'never'") {
 		t.Error("app.js still shows 'never' for an empty last down")
+	}
+}
+
+func TestFmtUptime(t *testing.T) {
+	for _, c := range []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, "0 days 00:00:00"},
+		{59*time.Second + 600*time.Millisecond, "0 days 00:01:00"},
+		{1*time.Hour + 46*time.Minute + 58*time.Second, "0 days 01:46:58"},
+		{24 * time.Hour, "1 day 00:00:00"},
+		{237*time.Hour + 53*time.Minute + 36*time.Second, "9 days 21:53:36"},
+		{365*24*time.Hour + 12*time.Hour + 34*time.Minute + 24*time.Second, "365 days 12:34:24"},
+		{-time.Second, "0 days 00:00:00"},
+	} {
+		if got := fmtUptime(c.in); got != c.want {
+			t.Errorf("fmtUptime(%v) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }

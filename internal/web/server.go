@@ -3,6 +3,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -167,7 +168,7 @@ func nonNil(s []string) []string {
 func buildDashboard(sn stats.Snapshot, now time.Time) dashboardJSON {
 	d := dashboardJSON{
 		Identity: sn.Identity, Board: sn.Resource.Board, Version: sn.Resource.Version,
-		Uptime: sn.Resource.Uptime.Round(time.Second).String(),
+		Uptime: fmtUptime(sn.Resource.Uptime),
 		CPU:    sn.Resource.CPULoad, CPUCount: sn.Resource.CPUCount,
 		Memory:       newUsage(sn.Resource.FreeMem, sn.Resource.TotalMem),
 		Disk:         newUsage(sn.Resource.FreeHDD, sn.Resource.TotalHDD),
@@ -402,4 +403,15 @@ func (s *server) apiPostSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, newSettingsJSON(set, unknown, unknownWireless))
+}
+
+// fmtUptime renders a duration as "N days HH:MM:SS" ("1 day" when N is 1),
+// rounded to the second.
+func fmtUptime(d time.Duration) string {
+	s := int64(max(d.Round(time.Second), 0) / time.Second)
+	days, unit := s/86400, "days"
+	if days == 1 {
+		unit = "day"
+	}
+	return fmt.Sprintf("%d %s %02d:%02d:%02d", days, unit, s/3600%24, s/60%60, s%60)
 }

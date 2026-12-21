@@ -63,7 +63,7 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
 
 ```json
 {
-  "identity": "hEXer", "board": "hEX S", "version": "7.25.3", "uptime": "2h18m32s",
+  "identity": "hEXer", "board": "hEX S", "version": "7.25.3", "uptime": "0 days 02:18:32",
   "cpu": 0, "cpuCount": 2,
   "memory": {"used": 92655616, "total": 536870912, "pct": 17},
   "disk":   {"used": 25624576, "total": 134217728, "pct": 19},
