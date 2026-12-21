@@ -132,6 +132,12 @@ func TestFakeRouterClients(t *testing.T) {
 	for _, a := range d.ARP {
 		arpByMAC[a.MAC] = a
 	}
+	if a := arpByMAC["02:00:00:00:00:0B"]; !a.Static || a.Address != "12.0.1.5" {
+		t.Errorf("static ARP NAS = %+v", a)
+	}
+	if a := arpByMAC["02:00:00:00:00:09"]; a.Static {
+		t.Errorf("leftover dynamic ARP entry is static: %+v", a)
+	}
 	if a := arpByMAC["02:00:00:00:00:04"]; a.Address != "12.0.1.240" || a.Status != "reachable" || !a.Complete {
 		t.Errorf("static-IP switch arp = %+v", a)
 	}

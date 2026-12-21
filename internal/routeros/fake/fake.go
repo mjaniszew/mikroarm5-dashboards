@@ -89,8 +89,11 @@ var (
 		arp("*9", "02:00:00:00:00:08", "12.0.1.236", "lan_bridge", "stale", true),
 		arp("*A", "02:00:00:00:00:06", "12.0.1.233", "lan_bridge", "failed", false),
 		// static-IP device without any lease, only a leftover stale ARP entry:
-		// gone once its last activity is more than 24 h ago
+		// never seen active, so not listed (and gone once its last activity
+		// is more than 24 h ago)
 		arp("*B", "02:00:00:00:00:09", "12.0.1.239", "lan_bridge", "stale", true),
+		// static ARP entry set on the router (a NAS): listed although idle
+		staticARP(arp("*C", "02:00:00:00:00:0B", "12.0.1.5", "lan_bridge", "permanent", true)),
 	}
 	fakeHosts = []map[string]string{
 		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
@@ -105,6 +108,7 @@ var (
 		host("*66", "02:00:00:00:00:06", "ether4_sw", "20", false),
 		host("*67", "02:00:00:00:00:08", "ether5_sw", "1", false),
 		host("*68", "02:00:00:00:00:09", "ether5_sw", "1", false),
+		host("*69", "02:00:00:00:00:0B", "ether5_sw", "1", false),
 	}
 	fakeIPv6 = []map[string]string{
 		neighbor("*1", "02:00:00:00:00:05", "2001:db8:10::250", "vlan10", "reachable"),
@@ -150,6 +154,12 @@ func arp(id, mac, addr, iface, status string, complete bool) map[string]string {
 	if mac != "" {
 		m["mac-address"] = mac
 	}
+	return m
+}
+
+// staticARP marks an ARP entry as set on the router.
+func staticARP(m map[string]string) map[string]string {
+	m["dynamic"] = "false"
 	return m
 }
 

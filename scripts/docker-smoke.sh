@@ -159,6 +159,10 @@ ok=ok and any(c["ipv6"]==[] for c in cs)
 tv=by.get("02:00:00:00:00:08",{}); sw=by.get("02:00:00:00:00:04",{})
 ok=ok and tv.get("active") is False and (tv.get("lastSeenAgo") or 0)>=7000 and tv.get("dhcp") is True
 ok=ok and sw.get("active") is True and sw.get("dhcp") is False and sw.get("ip")=="12.0.1.240"
+# never seen, no lease, no static IP set on the router: not listed;
+# a static ARP entry on the router: listed although idle and never seen
+nas=by.get("02:00:00:00:00:0B",{})
+ok=ok and "02:00:00:00:00:09" not in by and nas.get("ip")=="12.0.1.5" and nas.get("active") is False and nas.get("dhcp") is False
 plug={c["ip"]:c for c in cs if c["mac"]=="02:00:00:00:00:06"}  # moved device: a row per bound lease
 old=plug.get("12.0.1.233",{})
 ok=ok and sorted(plug)==["12.0.1.233","12.0.20.254"] and old.get("active") is False and (old.get("lastSeenAgo") or 0)>=1500
@@ -167,7 +171,7 @@ print("clients:",[(c["mac"][-2:],c["ip"],"DHCP" if c["dhcp"] else "Static",c["ip
 if bad: print("bad:",bad)
 sys.exit(0 if ok else 1)
 PY2
-pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent, moved device listed per lease"
+pass "/api/clients: IPv6 (global first), DHCP/Static, static lease, Active/Inactive and lastSeenAgo consistent, moved device listed per lease, never-seen client hidden, static ARP client listed"
 curl -sf -b "$JAR" "$BASE/clients" > "$TMP/clients.html" || fail "clients page"
 grep -q '<th>Client Details</th><th>IP</th><th>Status</th>' "$TMP/clients.html" || fail "clients page headers"
 grep -q 'class="ico-router"' "$TMP/clients.html" || fail "clients icon"
