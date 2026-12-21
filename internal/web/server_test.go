@@ -1141,3 +1141,19 @@ func TestFmtUptime(t *testing.T) {
 		}
 	}
 }
+
+// A device with two DHCP leases (moved to another network) is listed twice
+// on the Clients page but counted once on the dashboard.
+func TestDashboardCountsDevicesOnce(t *testing.T) {
+	d := buildDashboard(stats.Snapshot{Clients: []stats.ClientView{
+		{MAC: "AA:01", IP: "12.0.1.235"}, {MAC: "AA:01", IP: "12.0.20.249"},
+		{MAC: "AA:02", IP: "12.0.1.2"}, {MAC: "AA:03", Wireless: true}, {MAC: "AA:03", Wireless: true},
+	}}, time.Now())
+	if d.Clients.Wired != 2 || d.Clients.Wireless != 1 {
+		t.Fatalf("%+v", d.Clients)
+	}
+	v := buildClients(stats.Snapshot{Clients: []stats.ClientView{{MAC: "AA:01"}, {MAC: "AA:01"}}})
+	if len(v.Wired) != 2 {
+		t.Fatalf("clients page rows %d", len(v.Wired))
+	}
+}
