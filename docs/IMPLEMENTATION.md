@@ -32,8 +32,8 @@ Startup (`cmd/mikroarm5-dashboards/main.go`): load config, load `state.json` (co
 | `cmd/seedhistory` | Dev-only tool: writes a `state.json` with 30 days of synthetic resource and network traffic history (flags `-dir` (required), `-days 30`, `-step 5s`) for screenshots and manual UI checks. Not in the Docker image. |
 | `internal/tlscert` | Certificate for `DASHBOARD_HTTPS`: loads `cert.pem` + `key.pem` from `DATA_DIR/tls` when both exist and the cert has not expired, otherwise generates a self-signed ECDSA P-256 certificate in memory (825 days, SANs `localhost`, loopback IPs, hostname and the container's IPs, not a CA). Never writes files. `ServerConfig` sets TLS 1.2 minimum. |
 | `internal/config` | Reads and validates environment variables; collects all errors; `String()` redacts passwords. |
-| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, `/tool/graphing/interface`, plus the seven client tables listed under "Connected clients" and the WAN status paths listed under "WAN status"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake (`Advance()` also varies CPU, free memory and free disk), `testdata/` holds scrubbed real responses. |
-| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`) and the connection-tracking accounting (`attribute`). `history.go` holds the resource history series (`History`, `Series`, `Point`), `bucket.go` the generic bucket helpers they share with `traffic.go`, which holds the per-interface network traffic history (`TrafficHistory`, `graphedNames`), with its peak series in `peak.go` (`PeakSeries`, `PeakOpen`). `wan.go` holds the WAN status rules (`evalWAN`, route mapping `routeMemory`) and outage tracking (`trackWAN`, `WANTrack`). |
+| `internal/routeros` | GET-only REST client (`/system/resource`, `/system/health`, `/interface`, `/system/identity`, `/tool/graphing/interface`, plus the eight client tables listed under "Connected clients" and the WAN status paths listed under "WAN status"). RouterOS returns all values as strings, parsed here. `ErrUnauthorized` for 401/403. Temperature preference: `cpu-temperature`, then `temperature`, then any name containing `temperature`; absent sensor means no temperature. `fake/` is the in-process fake (`Advance()` also varies CPU, free memory and free disk), `testdata/` holds scrubbed real responses. |
+| `internal/stats` | `State` (mutex-guarded persisted data plus latest `Snapshot`) and `Collector` (poll loop, rate and bucket math, WAN aggregation, persistence triggers). `clients.go` holds the pure client merge (`mergeClients`, `indexIPv6`), the activity rules (`clientActivity`, `isActive`) and the connection-tracking accounting (`attribute`). `history.go` holds the resource history series (`History`, `Series`, `Point`), `bucket.go` the generic bucket helpers they share with `traffic.go`, which holds the per-interface network traffic history (`TrafficHistory`, `graphedNames`), with its peak series in `peak.go` (`PeakSeries`, `PeakOpen`). `wan.go` holds the WAN status rules (`evalWAN`, route mapping `routeMemory`) and outage tracking (`trackWAN`, `WANTrack`). |
 | `internal/storage` | Atomic JSON persistence: write a unique `state-*.tmp`, fsync, rename over `state.json`, fsync the directory. |
 | `internal/auth` | Constant-time credential check against env credentials, in-memory sessions (24 h), middleware (redirect to `/login` for pages, 401 JSON for `/api/*`). |
 | `internal/web` | Routes, JSON API, HTML templates and static assets (all `go:embed`), security headers, login throttling (`limiter.go`). |
@@ -96,17 +96,28 @@ Real examples captured from a hEX S are in `docs/proof/api/real/`.
 
 ```json
 {
-  "wired": [{"mac": "02:00:00:00:00:02", "name": "client-2", "ip": "12.0.10.250",
-             "interface": "ether4_sw_biuro", "vlan": 10, "ssid": "",
-             "rxBps": 50124.8, "txBps": 16719.5, "rx30d": 227362, "tx30d": 953298}],
-  "wireless": [{"mac": "02:00:00:00:00:08", "name": "client-5", "ip": "12.0.1.248",
+  "wired": [{"mac": "02:00:00:00:00:05", "name": "Work laptop", "ip": "12.0.10.250",
+             "ipv6": ["2001:db8:10::250", "fe80::5"], "dhcp": true, "staticLease": true,
+             "active": true, "lastSeen": "2026-12-21T13:05:12+01:00", "lastSeenAgo": 0,
+             "interface": "ether4_sw", "vlan": 10, "ssid": "",
+             "rxBps": 50124.8, "txBps": 16719.5, "rx30d": 227362, "tx30d": 953298},
+            {"mac": "02:00:00:00:00:08", "name": "smart-tv", "ip": "12.0.1.236",
+             "ipv6": [], "dhcp": true, "staticLease": false,
+             "active": false, "lastSeen": "2026-12-21T11:02:12+01:00", "lastSeenAgo": 7380,
+             "interface": "ether5_sw", "vlan": null, "ssid": "",
+             "rxBps": 0, "txBps": 0, "rx30d": 0, "tx30d": 0}],
+  "wireless": [{"mac": "02:00:00:00:00:01", "name": "phone", "ip": "12.0.1.251",
+                "ipv6": ["fe80::1"], "dhcp": true, "staticLease": false,
+                "active": true, "lastSeen": "2026-12-21T13:05:12+01:00", "lastSeenAgo": 0,
                 "interface": "ether3_ap", "vlan": null, "ssid": "",
                 "rxBps": 5345285.1, "txBps": 53329.0, "rx30d": 22410669, "tx30d": 465740}],
   "stale": false, "error": "", "updatedAt": "2026-12-12T20:12:06Z"
 }
 ```
 
-`vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (`rx` = IN = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is used as the row key; it is not shown as a column.
+`vlan` is `null` when the client is not on a VLAN interface. `name` and `ssid` are empty strings when unknown (the UI shows `-`). Rates are bits per second and `rx30d`/`tx30d` are bytes, all from the client's point of view (`rx` = IN = download to the client). Each list is sorted by name (case-insensitive, named clients first), then by IP. `stale` is true when the last client poll failed; the lists are then the previous ones and `error` carries the reason, and the page shows a banner. The MAC is shown under the client name in the "Client Details" column (`-` when empty).
+
+`ipv6` lists the client's IPv6 neighbour addresses, best first (global, then unique local `fc00::/7`, then link-local, each in numeric order); it is `[]` when there is none and the page shows `No IPv6`. `dhcp` is true when the client is listed from a bound DHCP lease (badge `DHCP`) and false for a static IP found only in ARP (badge `Static`); `staticLease` is true for DHCP from a static lease (reservation), shown in the badge tooltip. `active` is true when the client's last activity is at most 60 s before the poll; `lastSeen` is that time (RFC3339, router local time, `""` when never seen) and `lastSeenAgo` the seconds between it and `updatedAt` (`null` when never seen). See "Client activity".
 
 `GET /api/system/history`:
 
@@ -153,6 +164,7 @@ Both body fields are optional; an omitted field keeps its current value. Names a
   "daily": {"ether3_ap": {"2026-12-10": {"rx": 123, "tx": 456}, "2026-12-11": {"rx": 1, "tx": 2}}},
   "clientDaily": {"02:00:00:00:00:08": {"2026-12-12": {"rx": 22410669, "tx": 465740}}},
   "clientPorts": {"02:00:00:00:00:08": {"port": "ether3_ap", "day": "2026-12-12"}},
+  "clientLastSeen": {"02:00:00:00:00:08": 1797159312},
   "lastCounters": {"ether3_ap": {"rx": 987654321, "tx": 123456789}},
   "lastUptimeSeconds": 6418,
   "countersAt": "2026-12-11T12:00:00Z",
@@ -177,7 +189,7 @@ Both body fields are optional; an omitted field keeps its current value. Names a
 }
 ```
 
-Written atomically every `PERSIST_INTERVAL` (default 30 min), on SIGTERM/SIGINT, immediately after a settings save, and right after a retention check that removed something (see "Data retention"). Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view) `clientPorts` (last bridge port per MAC and the day it was seen) and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted. `resourceHistory` is optional as well: files without it load with an empty history, so `version` stays 1. Its points store the sample count `n` and the sums `c` (CPU %), `m` (used memory bytes) and `d` (used disk bytes) of each bucket (see "Resource history"). `trafficHistory` is optional too (see "Network traffic history"; its `dailyPeak`, `monthlyPeak` and `peakOpen` are optional as well, so older files load with empty peak graphs and `version` stays 1), as is `wanStatus` (per WAN interface: current state, offline `reason`, `since`, `lastDown`, `lastUp`, `outages` (since tracking started, reset after 30 days without an outage) and the router `linkDowns` counter at the last poll; see "WAN status"). Tracks of names removed from the WAN list are dropped.
+Written atomically every `PERSIST_INTERVAL` (default 30 min), on SIGTERM/SIGINT, immediately after a settings save, and right after a retention check that removed something (see "Data retention"). Between writes up to one interval of bucket data can be lost on a hard power loss (a router reboot normally stops the container gracefully). Everything else (rates, snapshot, sessions) lives only in memory. `lastUptimeSeconds` and `countersAt` are optional (older files load fine) and are used for reboot detection. `clientDaily` (per-client daily buckets keyed by MAC, client point of view), `clientPorts` (last bridge port per MAC and the day it was seen), `clientLastSeen` (last activity per MAC, unix seconds; see "Client activity") and `settings.wirelessInterfaces` are optional too and omitted when empty, so files from before the clients feature still load and `version` stays 1. Connection-tracking counters are not persisted. `resourceHistory` is optional as well: files without it load with an empty history, so `version` stays 1. Its points store the sample count `n` and the sums `c` (CPU %), `m` (used memory bytes) and `d` (used disk bytes) of each bucket (see "Resource history"). `trafficHistory` is optional too (see "Network traffic history"; its `dailyPeak`, `monthlyPeak` and `peakOpen` are optional as well, so older files load with empty peak graphs and `version` stays 1), as is `wanStatus` (per WAN interface: current state, offline `reason`, `since`, `lastDown`, `lastUp`, `outages` (since tracking started, reset after 30 days without an outage) and the router `linkDowns` counter at the last poll; see "WAN status"). Tracks of names removed from the WAN list are dropped.
 
 Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsyncs it, renames it over `state.json` and fsyncs the directory. Saves are serialised by a mutex in storage and in the collector (`PersistNow` is called from the collector goroutine and from `POST /api/settings`). If `state.json` is corrupt at startup it is renamed to `state.json.corrupt-<unix>` and the app starts with fresh state. Such quarantined files and temp files left by a crash are deleted by the retention check once older than 30 days.
 
@@ -185,13 +197,13 @@ Saving writes a unique temp file (`state-*.tmp`, created in the data dir), fsync
 
 Data is kept for 30 days. Besides the pruning on each poll (below), `Collector.CheckRetention` runs once at start (before the first poll) and then every `RETENTION_CHECK_INTERVAL` (default 24 h), so old data is deleted against the current time even when nothing is polled or saved:
 
-- **State (`State.EnforceRetention`):** day buckets in `daily`, `clientDaily` and `clientPorts` outside today plus the 29 previous days, and days after tomorrow (written while the clock was ahead); resource and traffic graph points (average and peak) outside each series' window; traffic interfaces with no data in the last 30 days; WAN history (see "WAN status"). Then the count caps below are applied.
+- **State (`State.EnforceRetention`):** day buckets in `daily`, `clientDaily` and `clientPorts` outside today plus the 29 previous days, and days after tomorrow (written while the clock was ahead); `clientLastSeen` times older than 30 days or more than a day ahead; resource and traffic graph points (average and peak) outside each series' window; traffic interfaces with no data in the last 30 days; WAN history (see "WAN status"). Then the count caps below are applied.
 - **Save:** `state.json` is written immediately only when something was removed; otherwise nothing is written (no extra flash wear).
 - **Files (`storage.PruneOld`):** `state.json.corrupt-*` and `state-*.tmp` files in `DATA_DIR` whose modification time is older than 30 days. `state.json`, other files and directories (e.g. `tls/`) are never touched.
 - **Sessions:** expired login sessions are purged from memory (`auth.Manager.Purge`).
 - **Log:** one `"msg":"retention check"` info line with `removed` (state items) and `files`; errors as `retention check failed`.
-- **Clock not set:** the hEX S has no RTC and may run with a 1970 or firmware date until NTP syncs. While the clock is before 2026-01-01 the check is skipped with a warning (`retention check skipped: clock not set`), and the poll path neither drops "future" days nor records anything at the wrong date: no System/Network graph samples (a 1970 sample would otherwise drop all later buckets as a clock correction), no day bytes for interfaces or clients, no client port days, no WAN track changes, and `countersAt` keeps the last set time. Live values (rates, resources, clients, WAN state) are still shown. The interface counters and connection baseline still advance, so traffic during those polls is not recorded in the history or the 30-day totals, and is not counted again once the clock is set.
-- **Memory bounds:** the MAC- and interface-keyed maps are capped by count, because rotating/private Wi-Fi MACs and dynamic interfaces could otherwise grow them within 30 days (about 3 KB per MAC): `clientDaily` 2048 MACs, `clientPorts` 4096 MACs, `daily` 256 interfaces. The least recently seen keys are evicted first, on each poll and in the retention check. Currently connected clients and interfaces in the current poll are never evicted (on a poll also MACs in the current bridge host table), so the effective bound is the cap plus the size of the router's current table. An evicted device that returns starts its 30-day totals from 0. Everything else is bounded already: resource history (984 points), traffic history (16 interfaces x 1296 points plus 32 open-bucket rates each), WAN tracks (names in the WAN list), last counters (interfaces in the last poll), connection counters (current conntrack entries), login throttling (1024 IPs) and sessions (24 h, purged).
+- **Clock not set:** the hEX S has no RTC and may run with a 1970 or firmware date until NTP syncs. While the clock is before 2026-01-01 the check is skipped with a warning (`retention check skipped: clock not set`), and the poll path neither drops "future" days nor records anything at the wrong date: no System/Network graph samples (a 1970 sample would otherwise drop all later buckets as a clock correction), no day bytes for interfaces or clients, no client port days, no client last-seen times (Active then comes from the current poll's signals only), no WAN track changes, and `countersAt` keeps the last set time. Live values (rates, resources, clients, WAN state) are still shown. The interface counters and connection baseline still advance, so traffic during those polls is not recorded in the history or the 30-day totals, and is not counted again once the clock is set.
+- **Memory bounds:** the MAC- and interface-keyed maps are capped by count, because rotating/private Wi-Fi MACs and dynamic interfaces could otherwise grow them within 30 days (about 3 KB per MAC): `clientDaily` 2048 MACs, `clientLastSeen` 2048 MACs, `clientPorts` 4096 MACs, `daily` 256 interfaces. The least recently seen keys are evicted first, on each poll and in the retention check. Currently connected clients and interfaces in the current poll are never evicted (on a poll also MACs in the current bridge host table), so the effective bound is the cap plus the size of the router's current table. An evicted device that returns starts its 30-day totals from 0. Everything else is bounded already: resource history (984 points), traffic history (16 interfaces x 1296 points plus 32 open-bucket rates each), WAN tracks (names in the WAN list), last counters (interfaces in the last poll), connection counters (current conntrack entries), login throttling (1024 IPs) and sessions (24 h, purged).
 
 ## Rate math and 30-day buckets
 
@@ -209,16 +221,17 @@ Data is kept for 30 days. Besides the pruning on each poll (below), `Collector.C
 
 ## Connected clients
 
-Each poll also calls `Client.Clients()`, which makes seven GETs (all with `.proplist`):
+Each poll also calls `Client.Clients()`, which makes eight GETs (all with `.proplist`):
 
 | REST path | Used fields | Notes |
 |---|---|---|
-| `/ip/dhcp-server/lease` | `mac-address`, `active-mac-address`, `address`, `active-address`, `host-name`, `comment`, `status`, `server`, `active-server`, `disabled` | Name, IP and DHCP server. Leases have no bridge-port property (WinBox derives its "Bridge Port" column from the bridge host table). |
+| `/ip/dhcp-server/lease` | `mac-address`, `active-mac-address`, `address`, `active-address`, `host-name`, `comment`, `status`, `server`, `active-server`, `disabled`, `dynamic`, `last-seen` | Name, IP and DHCP server. `dynamic=false` is a static lease (reservation). `last-seen` is the time since the last DHCP message (`never`, absent or unparsable = unknown). Leases have no bridge-port property (WinBox derives its "Bridge Port" column from the bridge host table). |
 | `/ip/dhcp-server` | `name`, `interface` | Maps a lease's server to the interface it serves (`lan_bridge`, `vlan10`, ...), used for the VLAN. |
 | `/ip/arp` | `address`, `mac-address`, `interface`, `status`, `complete`, `invalid`, `disabled` | `interface` is the L3 interface (`lan_bridge`, `vlan10`, ...), used only for the VLAN of clients without a lease. |
 | `/interface/bridge/host` | `mac-address`, `on-interface`, `interface`, `vid`, `local`, `invalid`, `disabled` | `on-interface` is the physical port. One MAC can appear once per `vid`. `local=true` entries are the router's own MACs. Entries age out when a device is idle. |
 | `/interface/vlan` | `name`, `vlan-id` | Maps `vlan10` to `10`. |
-| `/interface/wifi/registration-table` | `mac-address`, `interface`, `ssid` | Empty on routers without a radio or CAPsMAN. A 4xx (package missing) is treated as an empty list. |
+| `/interface/wifi/registration-table` | `mac-address`, `interface`, `ssid`, `last-activity` | Empty on routers without a radio or CAPsMAN. A 4xx (package missing) is treated as an empty list. |
+| `/ipv6/neighbor` | `address`, `mac-address`, `interface`, `status`, `invalid`, `disabled` | IPv6 addresses per MAC and activity (`reachable`). Empty when IPv6 is disabled (`/ipv6/settings disable-ipv6=yes`); a 4xx is treated as an empty list. |
 | `/ip/firewall/connection` | `.id`, `src-address`, `reply-src-address`, `orig-bytes`, `repl-bytes` | Per-client traffic. `orig-bytes` already includes FastTracked bytes. Addresses can be `ip` or `ip:port`; the port is stripped. |
 
 Merge rules (`mergeClients`, pure function, keyed by MAC):
@@ -232,6 +245,19 @@ Merge rules (`mergeClients`, pure function, keyed by MAC):
 - **VLAN:** `vlan-id` of the lease's DHCP server interface when that is a `/interface/vlan`; for ARP-only clients, of the ARP interface. Otherwise `null`.
 - **Wireless vs wired:** wireless if the MAC is in the Wi-Fi registration table or its interface (current or remembered port) is in the "Wireless Access Point interfaces" setting; otherwise wired.
 - **Wi-Fi name:** `ssid` from the registration table; empty for clients behind a standalone AP, which the router cannot know about.
+- **DHCP / Static:** clients from a bound lease are `DHCP` (a static lease too: the address still comes from the DHCP server); ARP-only clients are `Static`.
+- **IPv6:** `/ipv6/neighbor` entries with the client's MAC, except `failed`/`incomplete` and unparsable ones, ordered as described for `ipv6` above. IPv6 traffic is not counted (rates and totals come from the IPv4 connection table).
+
+### Client activity
+
+`clientActivity` gives the time of a client's latest activity seen in a poll, from these signals (latest wins):
+
+- traffic credited to the client since the previous poll (the deltas below; none on the baseline poll) → now,
+- an ARP entry (any of its IPs) or an IPv6 neighbour entry with status `reachable` (the neighbour was confirmed in the last ~15-45 s) → now,
+- Wi-Fi `last-activity` → now minus it,
+- DHCP lease `last-seen` (the smallest of the MAC's leases) → now minus it.
+
+`stale`/`delay`/`probe` neighbour states are not activity. The last seen time is the later of that and the stored `clientLastSeen` time, clamped to now (a clock stepped back), and is stored in `clientLastSeen` (whole seconds). A client is **Active** when it is at most 60 s before the poll, else **Inactive**; with no signal ever, Last seen is `-`. Which clients are listed does not change: an idle device with a bound lease is listed as Inactive with the time it was last active. While the router clock is not set nothing is stored and only the current poll's signals are used. Traffic between two clients on the same bridge does not pass connection tracking, so such a client relies on the other signals.
 
 Traffic attribution (`attribute`, called from `Collector.applyClients`):
 
@@ -243,7 +269,7 @@ Traffic attribution (`attribute`, called from `Collector.applyClients`):
 
 Failure handling: if any client table fails (except a 4xx from the Wi-Fi table), `Clients()` returns an error. The collector logs it, keeps the hardware/interface snapshot, keeps the previous client list and sets the client error (`stale`/`error` in `/api/clients`).
 
-Router load: seven extra GETs per poll. Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
+Router load: eight extra GETs per poll (the IPv6 neighbour table is empty when IPv6 is disabled). Only the connection table grows with traffic (about 170 B per entry; 55 entries were 9 KB on the test router).
 
 ## Resource history
 
