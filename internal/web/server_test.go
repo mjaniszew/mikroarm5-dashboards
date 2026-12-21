@@ -418,7 +418,7 @@ func TestClientsJSON(t *testing.T) {
 		t.Fatalf("wired %v wireless %v", wired, m["wireless"])
 	}
 	lap := wired[0].(map[string]any)
-	if got := strings.Join(keys(lap), ","); got != "interface,ip,mac,name,rx30d,rxBps,ssid,tx30d,txBps,vlan" {
+	if got := strings.Join(keys(lap), ","); got != "active,dhcp,interface,ip,ipv6,lastSeen,lastSeenAgo,mac,name,rx30d,rxBps,ssid,staticLease,tx30d,txBps,vlan" {
 		t.Fatalf("item keys %s", got)
 	}
 	if lap["name"] != "laptop" || lap["ip"] != "12.0.1.10" || lap["interface"] != "ether2" ||
@@ -431,6 +431,36 @@ func TestClientsJSON(t *testing.T) {
 	}
 	if lap["rx30d"].(float64) != 100_000 || lap["tx30d"].(float64) != 10_000 {
 		t.Fatalf("30d %v", lap)
+	}
+}
+
+func TestClientsActivityJSON(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	v := buildClients(stats.Snapshot{ClientsAt: now, Clients: []stats.ClientView{
+		{MAC: "a"},
+		{MAC: "b", IPv6: []string{"2001:db8::1", "fe80::1"}, DHCP: true, StaticLease: true,
+			LastSeen: now.Add(-90 * time.Second)},
+		{MAC: "c", DHCP: true, Active: true, LastSeen: now.Add(time.Second)}, // ahead of the snapshot
+	}})
+	b, err := json.Marshal(v.Wired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	a, bb, c := got[0], got[1], got[2]
+	if ip, ok := a["ipv6"].([]any); !ok || len(ip) != 0 || a["lastSeen"] != "" || a["lastSeenAgo"] != nil ||
+		a["dhcp"] != false || a["staticLease"] != false || a["active"] != false {
+		t.Errorf("a %v", a)
+	}
+	if ip := bb["ipv6"].([]any); len(ip) != 2 || ip[0] != "2001:db8::1" || bb["dhcp"] != true || bb["staticLease"] != true ||
+		bb["lastSeen"] != "2026-12-21T11:58:30Z" || bb["lastSeenAgo"] != 90.0 || bb["active"] != false {
+		t.Errorf("b %v", bb)
+	}
+	if c["lastSeenAgo"] != 0.0 || c["active"] != true {
+		t.Errorf("c %v", c)
 	}
 }
 

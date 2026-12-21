@@ -305,6 +305,13 @@ type clientJSON struct {
 	TxBps     float64 `json:"txBps"`
 	Rx30d     uint64  `json:"rx30d"`
 	Tx30d     uint64  `json:"tx30d"`
+
+	IPv6        []string `json:"ipv6"`        // best first; empty when none
+	DHCP        bool     `json:"dhcp"`        // false = static IP
+	StaticLease bool     `json:"staticLease"` // DHCP from a static lease
+	Active      bool     `json:"active"`      // activity within the last 60 s
+	LastSeen    string   `json:"lastSeen"`    // RFC3339; "" when unknown
+	LastSeenAgo *int64   `json:"lastSeenAgo"` // seconds before updatedAt; null when unknown
 }
 
 type clientsJSON struct {
@@ -323,7 +330,13 @@ func buildClients(sn stats.Snapshot) clientsJSON {
 	}
 	for _, c := range sn.Clients {
 		j := clientJSON{MAC: c.MAC, Name: c.Name, IP: c.IP, Interface: c.Interface, SSID: c.SSID,
-			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d}
+			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d,
+			IPv6: nonNil(c.IPv6), DHCP: c.DHCP, StaticLease: c.StaticLease, Active: c.Active}
+		if !c.LastSeen.IsZero() {
+			j.LastSeen = c.LastSeen.Format(time.RFC3339)
+			ago := max(int64(sn.ClientsAt.Sub(c.LastSeen)/time.Second), 0)
+			j.LastSeenAgo = &ago
+		}
 		if c.VLAN != 0 {
 			v := c.VLAN
 			j.VLAN = &v
