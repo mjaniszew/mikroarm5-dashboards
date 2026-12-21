@@ -29,6 +29,7 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - Status column: `Active` / `Inactive` badge and `Last seen` time; a client is active when it showed activity in the past 60 seconds: traffic through the router, a reachable ARP or IPv6 neighbour entry, Wi-Fi activity or a DHCP message; last seen is kept on the data volume for 30 days
   - a client is wireless when it is in the router's Wi-Fi registration table or is seen on an interface from the Wireless Access Point Interfaces List, otherwise it is wired
   - a device with more than one bound DHCP lease (e.g. moved from one VLAN to another, the old lease not expired yet) is listed once per lease until the old lease expires; the old-lease row shows only the activity and live speed of its own address, while the dashboard tile counts the device once
+  - a client that has no DHCP lease on the router (in any state) and was last active more than 24 hours ago is not listed, and its 30-day traffic and remembered port are deleted; it is listed again when it shows activity
   - an empty list shows "No Wired Clients" / "No Wireless Clients"
 5. System page:
   - daily, weekly and monthly graphs of CPU usage, memory usage and disk usage, with 5 min, 30 min and 2 h averages like RouterOS Graphing, plus max, average and current values for each graph
