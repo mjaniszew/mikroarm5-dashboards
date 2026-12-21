@@ -1,7 +1,9 @@
 package stats
 
 import (
+	"cmp"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +17,9 @@ type clientRow struct {
 	VLAN                     int // 0 = none
 	SSID                     string
 	Wireless                 bool
+	DHCP                     bool     // from a bound DHCP lease; false = static IP (ARP only)
+	StaticLease              bool     // DHCP from a static lease (reservation)
+	IPv6                     []string // best first, see indexIPv6
 }
 
 // clientTables indexes the router tables by upper-case MAC.
@@ -26,6 +31,7 @@ type clientTables struct {
 	vlans   map[string]int // interface name -> VLAN ID
 	servers map[string]string
 	bridges map[string]bool
+	ipv6    map[string][]string
 }
 
 func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
@@ -36,6 +42,7 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		vlans:   make(map[string]int, len(d.VLANs)),
 		servers: make(map[string]string, len(d.DHCPServers)),
 		bridges: make(map[string]bool, len(bridges)),
+		ipv6:    indexIPv6(d.IPv6),
 	}
 	for _, b := range bridges {
 		t.bridges[b] = true
@@ -101,6 +108,7 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 			r.Interface = p.Port
 		}
 		r.Wireless = r.Wireless || isAP[r.Interface]
+		r.IPv6 = t.ipv6[r.MAC]
 		listed[r.MAC] = true
 		vlanOf[r.MAC] = r.VLAN
 		rows = append(rows, r)
@@ -116,7 +124,8 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 		if l.Status != "bound" || l.Address == "" || mac == "" || listed[mac] {
 			continue
 		}
-		add(clientRow{MAC: mac, IP: l.Address, Name: leaseName(l), VLAN: t.vlans[t.servers[l.Server]]})
+		add(clientRow{MAC: mac, IP: l.Address, Name: leaseName(l), VLAN: t.vlans[t.servers[l.Server]],
+			DHCP: true, StaticLease: !l.Dynamic})
 	}
 	for _, a := range d.ARP {
 		mac := strings.ToUpper(a.MAC)
@@ -138,6 +147,46 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 		ports[mac] = pickHost(t.hosts[mac], vlanOf[mac]).Port
 	}
 	return rows, ports
+}
+
+// indexIPv6 maps upper-case MAC to its IPv6 neighbour addresses, without
+// failed/incomplete entries, unparsable addresses and duplicates: global
+// addresses first, then unique local (fc00::/7), then link-local, each group
+// in numeric order.
+func indexIPv6(ns []routeros.IPv6Neighbor) map[string][]string {
+	byMAC := map[string][]netip.Addr{}
+	for _, n := range ns {
+		mac := strings.ToUpper(n.MAC)
+		if mac == "" || n.Status == "failed" || n.Status == "incomplete" {
+			continue
+		}
+		a, err := netip.ParseAddr(n.Address)
+		if err != nil || !a.Is6() || a.Is4In6() || slices.Contains(byMAC[mac], a) {
+			continue
+		}
+		byMAC[mac] = append(byMAC[mac], a)
+	}
+	rank := func(a netip.Addr) int {
+		switch {
+		case a.IsLinkLocalUnicast():
+			return 2
+		case a.IsPrivate(): // fc00::/7
+			return 1
+		}
+		return 0
+	}
+	out := make(map[string][]string, len(byMAC))
+	for mac, as := range byMAC {
+		slices.SortFunc(as, func(a, b netip.Addr) int {
+			return cmp.Or(cmp.Compare(rank(a), rank(b)), a.Compare(b))
+		})
+		ss := make([]string, len(as))
+		for i, a := range as {
+			ss[i] = a.String()
+		}
+		out[mac] = ss
+	}
+	return out
 }
 
 // leaseName is the lease comment, else its host name.
