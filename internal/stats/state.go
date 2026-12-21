@@ -47,6 +47,10 @@ type Persisted struct {
 	// interface of an idle client whose bridge host entry has aged out.
 	ClientPorts map[string]PortSeen `json:"clientPorts,omitempty"`
 
+	// ClientLastSeen is the last time (unix seconds) each client MAC showed
+	// activity, so Last seen on the clients page survives restarts.
+	ClientLastSeen map[string]int64 `json:"clientLastSeen,omitempty"`
+
 	// LastUptimeSeconds is the router uptime at the last poll and CountersAt
 	// the time LastCounters was recorded; together they let a restarted
 	// process detect that the router rebooted while it was down.
@@ -115,6 +119,11 @@ type ClientView struct {
 	Wireless                 bool
 	RxBps, TxBps             float64 // bits per second
 	Rx30d, Tx30d             uint64
+	IPv6                     []string  // best first; nil = none
+	DHCP                     bool      // bound DHCP lease; false = static IP
+	StaticLease              bool      // DHCP from a static lease (reservation)
+	Active                   bool      // activity within the last 60 s
+	LastSeen                 time.Time // last activity; zero = unknown
 }
 
 // Snapshot is the latest view of the router state.
@@ -159,6 +168,7 @@ func emptyPersisted() Persisted {
 		ClientPorts:  map[string]PortSeen{},
 		WANStatus:    map[string]WANTrack{},
 
+		ClientLastSeen:  map[string]int64{},
 		ResourceHistory: NewHistory(),
 		TrafficHistory:  NewTrafficHistory(),
 	}
@@ -276,6 +286,8 @@ func (s *State) Export() Persisted {
 		ClientPorts:  copyPorts(s.p.ClientPorts),
 		WANStatus:    maps.Clone(s.p.WANStatus),
 
+		ClientLastSeen: copyLastSeen(s.p.ClientLastSeen),
+
 		LastUptimeSeconds: s.p.LastUptimeSeconds,
 		CountersAt:        s.p.CountersAt,
 		ResourceHistory:   s.p.ResourceHistory.clone(),
@@ -284,6 +296,13 @@ func (s *State) Export() Persisted {
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
 	}
+	return out
+}
+
+// copyLastSeen copies m; the result is never nil.
+func copyLastSeen(m map[string]int64) map[string]int64 {
+	out := make(map[string]int64, len(m))
+	maps.Copy(out, m)
 	return out
 }
 
@@ -319,7 +338,8 @@ func (s *State) Import(p Persisted) {
 		p.ClientDaily = map[string]map[string]Bytes{}
 	}
 	p.ClientPorts = copyPorts(p.ClientPorts) // never nil; not aliased with the caller
-	p.WANStatus = maps.Clone(p.WANStatus)    // not aliased with the caller
+	p.ClientLastSeen = copyLastSeen(p.ClientLastSeen)
+	p.WANStatus = maps.Clone(p.WANStatus) // not aliased with the caller
 	if p.WANStatus == nil {
 		p.WANStatus = map[string]WANTrack{}
 	}

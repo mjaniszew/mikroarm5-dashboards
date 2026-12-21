@@ -112,7 +112,12 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 // case-insensitive), then unnamed rows by IP.
 func mergeClients(d routeros.ClientData, wireless, bridges []string,
 	remembered map[string]PortSeen) ([]clientRow, map[string]string) {
-	t := indexClientTables(d, bridges)
+	return mergeIndexed(d, indexClientTables(d, bridges), wireless, remembered)
+}
+
+// mergeIndexed is mergeClients with the tables already indexed.
+func mergeIndexed(d routeros.ClientData, t clientTables, wireless []string,
+	remembered map[string]PortSeen) ([]clientRow, map[string]string) {
 	isAP := make(map[string]bool, len(wireless))
 	for _, n := range wireless {
 		isAP[n] = true
@@ -192,6 +197,56 @@ func clientActivity(mac string, t clientTables, traffic Bytes, now time.Time) ti
 		}
 	}
 	return last
+}
+
+// updateLastSeen returns the last activity of each row: the latest of this
+// poll's signals and the stored time, clamped to now. With record set it
+// also stores it; while the router clock is not set (record false) only this
+// poll's signals are used, as stored times cannot be compared with now.
+// Must be called with c.st.mu held.
+func (c *Collector) updateLastSeen(rows []clientRow, t clientTables, perMAC map[string]Bytes,
+	now time.Time, record bool) map[string]time.Time {
+	stored := c.st.p.ClientLastSeen
+	out := make(map[string]time.Time, len(rows))
+	for _, r := range rows {
+		last := clientActivity(r.MAC, t, perMAC[r.MAC], now)
+		if !record {
+			out[r.MAC] = last
+			continue
+		}
+		if u, ok := stored[r.MAC]; ok {
+			if at := time.Unix(u, 0).In(now.Location()); at.After(last) {
+				last = at
+			}
+		}
+		if last.After(now) {
+			last = now
+		}
+		if !last.IsZero() {
+			last = last.Truncate(time.Second)
+			stored[r.MAC] = last.Unix()
+		}
+		out[r.MAC] = last
+	}
+	return out
+}
+
+// pruneLastSeen drops last-seen times older than keepDays or more than a day
+// ahead of now (a clock jump) and returns how many. It does nothing while
+// the router clock is not set.
+func pruneLastSeen(m map[string]int64, now time.Time) int {
+	if !clockPlausible(now) {
+		return 0
+	}
+	oldest, newest := now.AddDate(0, 0, -keepDays).Unix(), now.AddDate(0, 0, 1).Unix()
+	n := 0
+	for mac, u := range m {
+		if u < oldest || u > newest {
+			delete(m, mac)
+			n++
+		}
+	}
+	return n
 }
 
 // isActive reports whether last is within activeWindow of now.
@@ -376,7 +431,8 @@ func attribute(conns []routeros.Connection, last map[string]Bytes, baseline bool
 func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd routeros.ClientData, bridges []string, record bool) {
 	st := c.st
 	pruneClientPorts(st.p.ClientPorts, cutoff, latest) // an expired port is not used
-	rows, ports := mergeClients(cd, st.p.Settings.WirelessInterfaces, bridges, st.p.ClientPorts)
+	tables := indexClientTables(cd, bridges)
+	rows, ports := mergeIndexed(cd, tables, st.p.Settings.WirelessInterfaces, st.p.ClientPorts)
 	if record { // no 1970 days while the router clock is not set
 		updateClientPorts(st.p.ClientPorts, ports, now.Format(dayFormat), cutoff, latest)
 	}
@@ -413,6 +469,9 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	isCurrent := func(mac string) bool { return current[mac] }
 	capDaily(st.p.ClientDaily, maxClientMACs, isCurrent)
 	capPorts(st.p.ClientPorts, maxClientPorts, isCurrent)
+	lastSeen := c.updateLastSeen(rows, tables, perMAC, now, record)
+	pruneLastSeen(st.p.ClientLastSeen, now)
+	capLastSeen(st.p.ClientLastSeen, maxClientMACs, isCurrent)
 
 	var elapsed float64
 	if !baseline {
@@ -421,7 +480,9 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	views := make([]ClientView, 0, len(rows))
 	for _, r := range rows {
 		v := ClientView{MAC: r.MAC, Name: r.Name, IP: r.IP, Interface: r.Interface,
-			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless}
+			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless,
+			IPv6: r.IPv6, DHCP: r.DHCP, StaticLease: r.StaticLease,
+			LastSeen: lastSeen[r.MAC], Active: isActive(lastSeen[r.MAC], now)}
 		if b := perMAC[r.MAC]; elapsed > 0 {
 			v.RxBps = float64(b.Rx) * bitsPerB / elapsed
 			v.TxBps = float64(b.Tx) * bitsPerB / elapsed
