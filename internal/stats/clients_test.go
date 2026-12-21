@@ -3,6 +3,7 @@ package stats
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 )
@@ -433,5 +434,72 @@ func TestMergeClientsIPv6(t *testing.T) {
 	want := map[string][]string{"AA:01": {"2001:db8::1"}, "AA:02": nil, "AA:06": nil, "AA:07": {"fe80::7"}, "AA:08": nil}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestClientActivity(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	unk := routeros.Unknown
+	tests := []struct {
+		name    string
+		d       routeros.ClientData
+		traffic Bytes
+		want    time.Time
+	}{
+		{name: "nothing", want: time.Time{}},
+		{name: "download", traffic: Bytes{Rx: 1}, want: now},
+		{name: "upload", traffic: Bytes{Tx: 1}, want: now},
+		{name: "arp reachable", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:01", Address: "12.0.1.10", Status: "stale", Complete: true},
+			{MAC: "aa:01", Address: "12.0.1.11", Status: "reachable", Complete: true}}}, want: now},
+		{name: "arp stale/delay/probe", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:01", Status: "stale", Complete: true}, {MAC: "AA:01", Status: "delay", Complete: true},
+			{MAC: "AA:01", Status: "probe", Complete: true}}}, want: time.Time{}},
+		{name: "other mac reachable", d: routeros.ClientData{ARP: []routeros.ARPEntry{
+			{MAC: "AA:02", Status: "reachable", Complete: true}}}, want: time.Time{}},
+		{name: "ipv6 reachable", d: routeros.ClientData{IPv6: []routeros.IPv6Neighbor{
+			{MAC: "AA:01", Address: "fe80::1", Status: "reachable"}}}, want: now},
+		{name: "ipv6 stale", d: routeros.ClientData{IPv6: []routeros.IPv6Neighbor{
+			{MAC: "AA:01", Address: "fe80::1", Status: "stale"}}}, want: time.Time{}},
+		{name: "wifi last activity", d: routeros.ClientData{Wifi: []routeros.WifiReg{
+			{MAC: "AA:01", LastActivity: 3 * time.Second}}}, want: now.Add(-3 * time.Second)},
+		{name: "wifi unknown", d: routeros.ClientData{Wifi: []routeros.WifiReg{
+			{MAC: "AA:01", LastActivity: unk}}}, want: time.Time{}},
+		{name: "lease recent", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: 20 * time.Second}}}, want: now.Add(-20 * time.Second)},
+		{name: "lease old", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: 2 * time.Hour}}}, want: now.Add(-2 * time.Hour)},
+		{name: "lease unknown", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "bound", LastSeen: unk}}}, want: time.Time{}},
+		{name: "two leases, most recent wins", d: routeros.ClientData{Leases: []routeros.Lease{
+			{MAC: "AA:01", Status: "waiting", LastSeen: 3 * time.Hour},
+			{MAC: "AA:01", Status: "bound", LastSeen: 5 * time.Minute},
+			{MAC: "AA:01", Status: "bound", LastSeen: unk}}}, want: now.Add(-5 * time.Minute)},
+		{name: "latest signal wins", d: routeros.ClientData{
+			Leases: []routeros.Lease{{MAC: "AA:01", Status: "bound", LastSeen: 2 * time.Hour}},
+			Wifi:   []routeros.WifiReg{{MAC: "AA:01", LastActivity: 7 * time.Second}}}, want: now.Add(-7 * time.Second)},
+	}
+	for _, tc := range tests {
+		tab := indexClientTables(tc.d, nil)
+		if got := clientActivity("AA:01", tab, tc.traffic, now); !got.Equal(tc.want) {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIsActive(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		last time.Time
+		want bool
+	}{
+		{now, true},
+		{now.Add(-60 * time.Second), true},
+		{now.Add(-61 * time.Second), false},
+		{time.Time{}, false},
+	} {
+		if got := isActive(tc.last, now); got != tc.want {
+			t.Errorf("isActive(%v) = %v", tc.last, got)
+		}
 	}
 }

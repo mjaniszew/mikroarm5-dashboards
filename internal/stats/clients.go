@@ -32,6 +32,11 @@ type clientTables struct {
 	servers map[string]string
 	bridges map[string]bool
 	ipv6    map[string][]string
+
+	// activity signals, see clientActivity
+	arpReach  map[string]bool          // MAC has a reachable ARP entry
+	ipv6Reach map[string]bool          // MAC has a reachable IPv6 neighbour entry
+	leaseSeen map[string]time.Duration // smallest known lease last-seen per MAC
 }
 
 func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
@@ -43,6 +48,20 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		servers: make(map[string]string, len(d.DHCPServers)),
 		bridges: make(map[string]bool, len(bridges)),
 		ipv6:    indexIPv6(d.IPv6),
+
+		arpReach:  map[string]bool{},
+		ipv6Reach: map[string]bool{},
+		leaseSeen: map[string]time.Duration{},
+	}
+	for _, a := range d.ARP {
+		if a.Status == "reachable" && a.MAC != "" {
+			t.arpReach[strings.ToUpper(a.MAC)] = true
+		}
+	}
+	for _, n := range d.IPv6 {
+		if n.Status == "reachable" && n.MAC != "" {
+			t.ipv6Reach[strings.ToUpper(n.MAC)] = true
+		}
 	}
 	for _, b := range bridges {
 		t.bridges[b] = true
@@ -51,6 +70,9 @@ func indexClientTables(d routeros.ClientData, bridges []string) clientTables {
 		m := strings.ToUpper(l.MAC)
 		if prev, ok := t.names[m]; !ok || (prev.Status != "bound" && l.Status == "bound") {
 			t.names[m] = l
+		}
+		if prev, ok := t.leaseSeen[m]; l.LastSeen >= 0 && (!ok || l.LastSeen < prev) {
+			t.leaseSeen[m] = l.LastSeen
 		}
 	}
 	for _, h := range d.Hosts {
@@ -147,6 +169,34 @@ func mergeClients(d routeros.ClientData, wireless, bridges []string,
 		ports[mac] = pickHost(t.hosts[mac], vlanOf[mac]).Port
 	}
 	return rows, ports
+}
+
+// activeWindow is how recent the last activity of an Active client is.
+const activeWindow = 60 * time.Second
+
+// clientActivity is the time of the latest activity of mac seen in this
+// poll, or zero with no signal: now for traffic since the previous poll or a
+// reachable ARP or IPv6 neighbour entry, now minus the Wi-Fi last-activity,
+// and now minus the DHCP lease last-seen.
+func clientActivity(mac string, t clientTables, traffic Bytes, now time.Time) time.Time {
+	if traffic.Rx > 0 || traffic.Tx > 0 || t.arpReach[mac] || t.ipv6Reach[mac] {
+		return now
+	}
+	var last time.Time
+	if w, ok := t.wifi[mac]; ok && w.LastActivity >= 0 {
+		last = now.Add(-w.LastActivity)
+	}
+	if d, ok := t.leaseSeen[mac]; ok {
+		if at := now.Add(-d); at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// isActive reports whether last is within activeWindow of now.
+func isActive(last, now time.Time) bool {
+	return !last.IsZero() && now.Sub(last) <= activeWindow
 }
 
 // indexIPv6 maps upper-case MAC to its IPv6 neighbour addresses, without
