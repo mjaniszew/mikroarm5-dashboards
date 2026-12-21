@@ -78,6 +78,8 @@ import json,sys
 d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("totalRxBps",0)>0 else 1)
 PY
 pass "dashboard stale=false, totalRxBps>0"
+grep -Eq '"uptime": *"[0-9]+ days? [0-9]{2}:[0-5][0-9]:[0-5][0-9]"' "$PROOF/dashboard.json" || { grep uptime "$PROOF/dashboard.json"; fail "uptime not 'N days HH:MM:SS'"; }
+pass "dashboard uptime $(grep -o '"uptime": *"[^"]*"' "$PROOF/dashboard.json")"
 
 echo "== web refresh follows POLL_INTERVAL=2s"
 curl -sf -b "$JAR" "$BASE/" | grep -q 'data-poll-ms="2000"' || fail "home page lacks data-poll-ms=\"2000\""
@@ -260,7 +262,8 @@ echo "stop took ${elapsed}s, exit code $code"
 [ "$elapsed" -lt 10 ] || fail "stop took ${elapsed}s"
 [ "$code" != 137 ] || fail "container was killed"
 docker logs "$APP" 2>&1 | tail -5
-docker logs "$APP" 2>&1 | grep -qi shut || fail "no shutdown message in logs"
+# grep -q exits on the first match; with pipefail the SIGPIPE to docker logs would fail the check
+docker logs "$APP" 2>&1 | grep -i shut >/dev/null || fail "no shutdown message in logs"
 pass "graceful shutdown"
 
 echo "== retention (RETENTION_CHECK_INTERVAL=1m)"
