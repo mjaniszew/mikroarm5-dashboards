@@ -88,6 +88,9 @@ var (
 		arp("*8", "02:00:00:00:00:04", "12.0.1.240", "lan_bridge", "reachable", true),
 		arp("*9", "02:00:00:00:00:08", "12.0.1.236", "lan_bridge", "stale", true),
 		arp("*A", "02:00:00:00:00:06", "12.0.1.233", "lan_bridge", "failed", false),
+		// static-IP device without any lease, only a leftover stale ARP entry:
+		// gone once its last activity is more than 24 h ago
+		arp("*B", "02:00:00:00:00:09", "12.0.1.239", "lan_bridge", "stale", true),
 	}
 	fakeHosts = []map[string]string{
 		host("*7A", "02:00:00:00:00:FE", "lan_bridge", "", true),
@@ -101,6 +104,7 @@ var (
 		host("*6B", "02:00:00:00:00:05", "ether4_sw", "10", false),
 		host("*66", "02:00:00:00:00:06", "ether4_sw", "20", false),
 		host("*67", "02:00:00:00:00:08", "ether5_sw", "1", false),
+		host("*68", "02:00:00:00:00:09", "ether5_sw", "1", false),
 	}
 	fakeIPv6 = []map[string]string{
 		neighbor("*1", "02:00:00:00:00:05", "2001:db8:10::250", "vlan10", "reachable"),
