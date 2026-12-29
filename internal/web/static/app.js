@@ -38,20 +38,21 @@
     e.appendChild(el('small', '', p[1]));
   }
 
+  function httpErr(msg, status) { var e = new Error(msg); e.status = status; return e; }
   function check(r) {
-    if (r.status === 401) { window.location = '/login'; throw new Error('unauthorized'); }
+    if (r.status === 401) { window.location = '/login'; throw httpErr('unauthorized', 401); }
     return r;
   }
   function getJSON(url, ms) {
     var ac = ms && window.AbortController ? new AbortController() : null;
     if (ac) { setTimeout(function () { ac.abort(); }, ms); }
     return fetch(url, { credentials: 'same-origin', signal: ac ? ac.signal : undefined }).then(check).then(function (r) {
-      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      if (!r.ok) { throw httpErr('HTTP ' + r.status, r.status); }
       return r.json();
     });
   }
-  function poll(url, render, ms) {
-    function tick() { getJSON(url).then(render).catch(function () {}); }
+  function poll(url, render, ms, onErr) {
+    function tick() { getJSON(url).then(render).catch(function (e) { if (onErr) { onErr(e); } }); }
     tick();
     setInterval(tick, ms);
   }
@@ -64,7 +65,7 @@
         return getJSON(f[0], Math.max(10000, 2 * POLL_MS)).then(function (d) {
           if (!i && d.nextRefreshMs > 0) { next = Math.min(d.nextRefreshMs, 2 * POLL_MS); }
           f[1](d);
-        }).catch(function () {});
+        }).catch(function (e) { if (f[2]) { f[2](e); } });
       })).then(function () { setTimeout(cycle, next); });
     }
     cycle();
@@ -545,6 +546,41 @@
     if (banner) { banner.hidden = !d.stale; setText('stale-msg', d.error); }
   }
 
+  // ---- client stats ----
+  var lastClientHist;
+  function renderClientStats(d) {
+    var tile = $('client-tile'), c = d.client;
+    if (!tile) { return; }
+    setText('client-title', c ? c.name || c.mac : d.mac);
+    setText('client-kind', c ? (c.wireless ? 'Wireless' : 'Wired') : 'Not connected now');
+    tile.textContent = '';
+    (c ? clientCells(c, c.wireless) : [['Client Details', td('mono', d.mac)]]).forEach(function (cell) {
+      var b = tile.appendChild(el('div', cell[1].className));
+      b.appendChild(el('div', 'lbl', cell[0]));
+      while (cell[1].firstChild) { b.appendChild(cell[1].firstChild); }
+    });
+    var banner = $('stale-banner');
+    if (banner) { banner.hidden = !d.stale; setText('stale-msg', d.error); }
+  }
+  function renderClientHist(d) {
+    d = lastClientHist = d || lastClientHist;
+    if (!d || !$('client-hist')) { return; }
+    var max = 0;
+    d.points.forEach(function (p) { max = Math.max(max, p.rx, p.tx); });
+    drawHistory('client-hist', d, [{ pts: d.points, key: 'rx', color: COLORS.rx, fill: true, w: 2 },
+      { pts: d.points, key: 'tx', color: COLORS.tx, dash: true, w: 1.5 }], niceMax(max * 1.1), fmtBps, { smooth: true, L: 78 });
+  }
+  // notFound: the client was deleted while the page was open; other errors keep the last data
+  function notFound(e) {
+    if (e.status !== 404) { return; }
+    lastClientHist = null;
+    setText('client-kind', '-');
+    ['client-tile', 'client-hist'].forEach(function (id) {
+      var b = $(id);
+      if (b) { b.textContent = ''; b.appendChild(el('p', 'empty', 'Client not found')); }
+    });
+  }
+
   // initSettingsForm wires one settings form that posts only its own field.
   function initSettingsForm(o) {
     var form = $(o.form);
@@ -599,10 +635,15 @@
   var feeds = [['/api/dashboard', page === 'home' ? renderDashboard : renderPill]];
   if (page === 'network') { feeds.push(['/api/interfaces', renderInterfaces]); poll('/api/network/history', renderNetHistory, 60000); }
   if (page === 'clients') { feeds.push(['/api/clients', renderClients]); initClientRows('wired'); initClientRows('wireless'); }
+  var cid = encodeURIComponent(document.body.getAttribute('data-client-id') || '');
+  if (page === 'client_stats' && cid) {
+    feeds.push(['/api/clients/' + cid, renderClientStats, notFound]);
+    poll('/api/clients/' + cid + '/history', renderClientHist, 60000, notFound);
+  }
   live(feeds);
   if (page === 'settings') { initSettings(); }
   if (page === 'system') { poll('/api/system/history', renderSystem, 60000); }
-  var redraw = { home: drawChart, system: renderSystem, network: renderNetHistory }[page], rt;
+  var redraw = { home: drawChart, system: renderSystem, network: renderNetHistory, client_stats: renderClientHist }[page], rt;
   if (redraw) {
     window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { redraw(); }, 150); });
   }
