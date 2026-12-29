@@ -56,3 +56,17 @@ func (r *Router) logBody() []map[string]string {
 	}
 	return list
 }
+
+// FillLog replaces the log with n lines (at most the 1000-line buffer), ten
+// seconds apart and ending now, so that every Advance drops the oldest line
+// like a full router buffer.
+func (r *Router) FillLog(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n = min(n, maxLogLines)
+	r.logs = r.logs[:0]
+	now := r.now()
+	for i := n; i > 0; i-- {
+		r.appendLog(now.Add(-time.Duration(i) * 10 * time.Second))
+	}
+}

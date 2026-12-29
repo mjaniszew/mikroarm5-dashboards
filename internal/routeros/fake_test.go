@@ -477,3 +477,28 @@ func TestFakeRouterLogs(t *testing.T) {
 		ids[e.ID] = true
 	}
 }
+
+func TestFakeRouterFillLog(t *testing.T) {
+	r := fake.New()
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	r.FillLog(5000)
+	all, err := c.Logs(context.Background())
+	if err != nil || len(all) != 1000 {
+		t.Fatalf("FillLog: %d %v", len(all), err)
+	}
+	for i := 1; i < len(all); i++ {
+		if all[i].Time < all[i-1].Time {
+			t.Fatalf("not oldest-first at %d", i)
+		}
+	}
+	if last := all[len(all)-1].Time; last > time.Now().Format(time.DateTime) {
+		t.Fatalf("entry in the future: %s", last)
+	}
+	oldest := all[0].ID
+	r.Advance()
+	if next, _ := c.Logs(context.Background()); len(next) != 1000 || next[0].ID == oldest {
+		t.Fatal("a full buffer should drop the oldest line on Advance")
+	}
+}

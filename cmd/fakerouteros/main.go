@@ -19,10 +19,14 @@ func main() {
 	pass := flag.String("pass", "admin", "basic auth password")
 	gwDown := flag.Duration("gateway-down-after", 0, "mark wan_eth1 routes inactive (gateway unreachable) after this delay; 0 = off")
 	gwUp := flag.Duration("gateway-up-after", 0, "restore wan_eth1 routes after this delay from start; 0 = never")
+	logLines := flag.Int("log-lines", 0, "fill the system log with this many lines (max 1000, a full buffer); 0 = 30 seeded lines")
 	flag.Parse()
 
 	r := fake.New()
 	r.User, r.Password = *user, *pass
+	if *logLines > 0 {
+		r.FillLog(*logLines)
+	}
 	go func() {
 		for range time.Tick(time.Second) {
 			r.Advance()
