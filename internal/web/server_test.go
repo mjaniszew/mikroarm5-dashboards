@@ -698,7 +698,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings"} {
+	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings", "/logs"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
@@ -738,6 +738,7 @@ func TestPagesAuthedActiveNav(t *testing.T) {
 		{"/clients", `href="/clients"`, `id="wired-clients"`},
 		{"/system", `href="/system"`, `id="hist-cpu-daily"`},
 		{"/settings", `href="/settings"`, `id="wan-input"`},
+		{"/logs", `href="/logs"`, `id="logs-table"`},
 	}
 	for _, tc := range cases {
 		w := e.do(httptest.NewRequest("GET", tc.path, nil), c)

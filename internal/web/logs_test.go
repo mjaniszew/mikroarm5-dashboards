@@ -151,3 +151,56 @@ func TestLogsEmptyIsArray(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestLogsPage(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(httptest.NewRequest("GET", "/logs", nil), e.login(t))
+	if w.Code != 200 {
+		t.Fatalf("code %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`data-page="logs"`, `<title>Logs - MikroArm5 Dashboards</title>`, `<h2>Logs</h2>`,
+		`id="logs-search"`, `type="search"`, `maxlength="200"`,
+		`<th>Time</th><th>Topics</th><th>Message</th>`, `id="logs-wrap"`, `id="logs-body"`, `id="logs-empty"`,
+		`id="logs-banner"`, `id="logs-count"`, `<script src="/static/logs.js"></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("logs page missing %q", want)
+		}
+	}
+	// the page title in the header uses the logs icon
+	if !strings.Contains(body, `<h1 class="page-title"><svg class="ico ico-logs"`) {
+		t.Error("page title icon is not the logs icon")
+	}
+	// logs.js must load before app.js so its feed is registered first
+	if strings.Index(body, "/static/logs.js") > strings.Index(body, "/static/app.js") {
+		t.Error("logs.js must come before app.js")
+	}
+	if e.logs.calls != 0 {
+		t.Error("page render must not query the router log")
+	}
+}
+
+func TestLogsMenuOnEveryPage(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings", "/logs"} {
+		body := e.do(httptest.NewRequest("GET", p, nil), c).Body.String()
+		item := `<a href="/logs"`
+		if !strings.Contains(body, item) || !strings.Contains(body, `<span class="sr">Logs</span>`) {
+			t.Errorf("%s: logs menu item missing", p)
+		}
+		// icon: documents with "log" written on them
+		if !strings.Contains(body, `<text class="ico-text"`) || !strings.Contains(body, `>log</text>`) {
+			t.Errorf("%s: logs icon missing", p)
+		}
+		// menu order: ... System, Logs, Settings
+		if !(strings.Index(body, `href="/system"`) < strings.Index(body, item) && strings.Index(body, item) < strings.Index(body, `href="/settings"`)) {
+			t.Errorf("%s: logs menu item not between System and Settings", p)
+		}
+		if p != "/logs" && strings.Contains(body, "/static/logs.js") {
+			t.Errorf("%s: logs.js loaded outside the logs page", p)
+		}
+	}
+}
