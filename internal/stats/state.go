@@ -63,6 +63,11 @@ type Persisted struct {
 	// TrafficHistory is the per-interface traffic history of the Network page.
 	TrafficHistory *TrafficHistory `json:"trafficHistory,omitempty"`
 
+	// ClientHistory is the per-client 2 h traffic history of the client
+	// stats page. Never nil after NewState or Import (applyClients relies
+	// on it).
+	ClientHistory *ClientHistory `json:"clientHistory,omitempty"`
+
 	// WANStatus is the online/offline history per configured WAN interface.
 	WANStatus map[string]WANTrack `json:"wanStatus,omitempty"`
 }
@@ -124,6 +129,7 @@ type ClientView struct {
 	StaticLease              bool      // DHCP from a static lease (reservation)
 	Active                   bool      // activity within the last 60 s
 	LastSeen                 time.Time // last activity; zero = unknown
+	Old                      bool      // older lease of a device with several; the device-wide data belongs to its current row
 }
 
 // Snapshot is the latest view of the router state.
@@ -171,6 +177,7 @@ func emptyPersisted() Persisted {
 		ClientLastSeen:  map[string]int64{},
 		ResourceHistory: NewHistory(),
 		TrafficHistory:  NewTrafficHistory(),
+		ClientHistory:   NewClientHistory(),
 	}
 }
 
@@ -292,6 +299,7 @@ func (s *State) Export() Persisted {
 		CountersAt:        s.p.CountersAt,
 		ResourceHistory:   s.p.ResourceHistory.clone(),
 		TrafficHistory:    s.p.TrafficHistory.clone(),
+		ClientHistory:     s.p.ClientHistory.clone(),
 	}
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
@@ -354,6 +362,12 @@ func (s *State) Import(p Persisted) {
 	} else {
 		p.TrafficHistory = p.TrafficHistory.clone() // not aliased with the caller
 		p.TrafficHistory.sanitize()
+	}
+	if p.ClientHistory == nil {
+		p.ClientHistory = NewClientHistory()
+	} else {
+		p.ClientHistory = p.ClientHistory.clone() // not aliased with the caller
+		p.ClientHistory.sanitize()
 	}
 	fillNilDays(p.Daily)
 	fillNilDays(p.ClientDaily)
@@ -422,4 +436,52 @@ func (s *State) Traffic(now time.Time) TrafficView {
 	v := s.p.TrafficHistory.view(now, present)
 	v.Stale, v.UpdatedAt = s.snap.Stale, s.snap.UpdatedAt
 	return v
+}
+
+// ClientDetail is one device for the client stats page.
+type ClientDetail struct {
+	Client    *ClientView // current row; nil when not listed now
+	Stale     bool        // the last clients fetch failed
+	Error     string      // its error
+	UpdatedAt time.Time   // ClientsAt
+}
+
+// Client returns the device with upper-case MAC mac. Of several rows (moved
+// lease) the current one is returned. found is false when the device is
+// neither listed nor has stored history or 30-day totals.
+func (s *State) Client(mac string) (d ClientDetail, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d = ClientDetail{Stale: s.snap.ClientsError != "", Error: s.snap.ClientsError, UpdatedAt: s.snap.ClientsAt}
+	for _, v := range s.snap.Clients {
+		if v.MAC != mac || (d.Client != nil && v.Old) {
+			continue
+		}
+		c := v
+		c.IPv6 = copyStrings(v.IPv6)
+		d.Client = &c
+		if !v.Old {
+			break
+		}
+	}
+	_, daily := s.p.ClientDaily[mac]
+	return d, d.Client != nil || len(s.p.ClientHistory.MACs[mac]) > 0 || daily
+}
+
+// ClientHistoryView is one device's 2 h history for the API.
+type ClientHistoryView struct {
+	Step, Window int64
+	Points       []ClientPointView // never nil
+	Stale        bool              // the last clients fetch failed
+	UpdatedAt    time.Time         // ClientsAt
+}
+
+// ClientHistory returns the 2 h history of the device with upper-case MAC
+// mac inside the 30-day window ending at now.
+func (s *State) ClientHistory(now time.Time, mac string) ClientHistoryView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ClientHistoryView{Step: monthlyStep, Window: monthlyWindow,
+		Points: s.p.ClientHistory.view(now, mac),
+		Stale:  s.snap.ClientsError != "", UpdatedAt: s.snap.ClientsAt}
 }

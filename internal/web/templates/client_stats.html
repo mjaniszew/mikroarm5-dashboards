@@ -1,0 +1,14 @@
+{{define "content"}}
+<p class="crumbs"><a href="/clients">← Clients</a></p>
+<div id="stale-banner" class="banner" hidden>Client data is stale: <span id="stale-msg"></span></div>
+{{if .Error}}<div class="card"><p class="empty">{{.Error}}</p></div>{{else}}
+<div class="card" id="client-card">
+<div class="card-head"><h2 id="client-title">Client</h2><span class="spacer"></span><span class="chip mono" id="client-kind">-</span></div>
+<div class="client-tile" id="client-tile"><p class="empty">Loading…</p></div>
+</div>
+<div class="card traffic">
+<div class="card-head"><h2>Traffic (2 h average) · last 30 days</h2><span class="spacer"></span>
+<span class="legend"><i class="sw rx"></i>Data Received</span><span class="legend"><i class="sw dash tx"></i>Data Sent</span></div>
+<div class="chart" id="client-hist"><p class="empty">Collecting data…</p></div>
+</div>{{end}}
+{{end}}

@@ -434,3 +434,67 @@ func TestRetentionCapsKeepCurrentSnapshot(t *testing.T) {
 		t.Errorf("Daily keys = %v", got)
 	}
 }
+
+// The old buckets sit at the 30-day boundary (now-30 d, pruned as "at or
+// before now-window") so Import's sanitize, which measures the window from
+// the newest bucket (now-1 d), keeps them for EnforceRetention to remove.
+func TestRetentionClientHistory(t *testing.T) {
+	old, recent := aligned(-30*oneDay, monthlyStep), aligned(-oneDay, monthlyStep)
+	imp := emptyPersisted()
+	imp.ClientHistory = &ClientHistory{
+		Polled: []PolledPoint{{T: old, Ms: 5000}, {T: recent, Ms: 5000}},
+		MACs: map[string][]ClientPoint{
+			"A": {{T: old, Rx: 1}},
+			"B": {{T: old, Rx: 1}, {T: recent, Tx: 1}},
+		},
+	}
+	st := NewState()
+	st.Import(imp)
+	// old polled bucket, B's old bucket, A's old bucket, A deleted
+	if n := st.EnforceRetention(retentionNow); n != 4 {
+		t.Errorf("removed = %d, want 4", n)
+	}
+	h := st.Export().ClientHistory
+	if _, ok := h.MACs["A"]; ok {
+		t.Errorf("A kept: %v", h.MACs)
+	}
+	if b := h.MACs["B"]; len(b) != 1 || b[0].T != recent {
+		t.Errorf("B = %v", b)
+	}
+	if len(h.Polled) != 1 || h.Polled[0].T != recent {
+		t.Errorf("Polled = %v", h.Polled)
+	}
+}
+
+func TestRetentionClientHistoryCap(t *testing.T) {
+	lowerCap(t, &maxClientHistMACs, 2)
+	imp := emptyPersisted()
+	for i, mac := range []string{"A", "B", "C"} {
+		imp.ClientHistory.MACs[mac] = []ClientPoint{{T: aligned(-time.Duration(i+1)*time.Hour*2, monthlyStep), Rx: 1}}
+	}
+	st := NewState()
+	st.Import(imp)
+	if n := st.EnforceRetention(retentionNow); n != 1 {
+		t.Errorf("removed = %d, want 1", n)
+	}
+	if h := st.Export().ClientHistory; len(h.MACs) != 2 {
+		t.Errorf("MACs = %v", h.MACs)
+	}
+}
+
+func TestRetentionClientHistoryClockNotSet(t *testing.T) {
+	imp := emptyPersisted()
+	old := aligned(-30*oneDay, monthlyStep)
+	imp.ClientHistory = &ClientHistory{Polled: []PolledPoint{{T: old, Ms: 5000}},
+		MACs: map[string][]ClientPoint{"A": {{T: old, Rx: 1}}, "B": {{T: old, Rx: 1}}}}
+	lowerCap(t, &maxClientHistMACs, 1)
+	st := NewState()
+	st.Import(imp)
+	before := st.Export()
+	if n := st.EnforceRetention(unsetClock); n != 0 {
+		t.Errorf("removed = %d, want 0", n)
+	}
+	if after := st.Export(); !reflect.DeepEqual(before, after) {
+		t.Errorf("state changed:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
