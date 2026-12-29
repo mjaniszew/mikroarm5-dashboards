@@ -133,3 +133,49 @@ func (h *ClientHistory) view(now time.Time, mac string) []ClientPointView {
 	}
 	return out
 }
+
+// clone returns a deep copy; nil stays nil.
+func (h *ClientHistory) clone() *ClientHistory {
+	if h == nil {
+		return nil
+	}
+	out := &ClientHistory{MACs: make(map[string][]ClientPoint, len(h.MACs))}
+	if h.Polled != nil {
+		out.Polled = append([]PolledPoint{}, h.Polled...)
+	}
+	for mac, p := range h.MACs {
+		out.MACs[mac] = append([]ClientPoint{}, p...)
+	}
+	return out
+}
+
+// sanitize fixes loaded data like TrafficHistory.sanitize: empty, misaligned
+// or out of order buckets, polled buckets with impossible polling time and
+// buckets outside the window are dropped, as are MACs left without buckets.
+func (h *ClientHistory) sanitize() {
+	if h.MACs == nil {
+		h.MACs = map[string][]ClientPoint{}
+	}
+	maxMs := uint32((monthlyStep + trafficMaxGap) * 1000) // a bucket cannot hold more polling time
+	h.Polled = clean(h.Polled, monthlyStep, monthlyWindow, func(p PolledPoint) bool { return p.Ms == 0 || p.Ms > maxMs })
+	for mac, p := range h.MACs {
+		p = clean(p, monthlyStep, monthlyWindow, func(c ClientPoint) bool { return c.Rx == 0 && c.Tx == 0 })
+		if len(p) == 0 {
+			delete(h.MACs, mac)
+			continue
+		}
+		h.MACs[mac] = p
+	}
+}
+
+// capClientHist evicts the MACs with the oldest last bucket until at most n
+// are left (see capBy), never those for which keep is true, and returns the
+// number evicted.
+func capClientHist(h *ClientHistory, n int, keep func(string) bool) int {
+	return capBy(h.MACs, n, keep, func(p []ClientPoint) int64 {
+		if len(p) == 0 {
+			return 0
+		}
+		return p[len(p)-1].T
+	})
+}

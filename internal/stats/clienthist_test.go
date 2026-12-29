@@ -78,3 +78,77 @@ func equalViews(a, b []ClientPointView) bool {
 	}
 	return true
 }
+
+func TestClientHistoryClone(t *testing.T) {
+	if (*ClientHistory)(nil).clone() != nil {
+		t.Fatal("nil clone not nil")
+	}
+	h := NewClientHistory()
+	h.Add(chT0.Add(5*time.Second), map[string]Bytes{"A": {Rx: 1, Tx: 2}}, 5)
+	c := h.clone()
+	c.Polled[0].Ms = 99
+	c.MACs["A"][0].Rx = 99
+	c.MACs["B"] = nil
+	if h.Polled[0].Ms != 5000 || h.MACs["A"][0].Rx != 1 || len(h.MACs) != 1 {
+		t.Fatalf("original changed %+v", h)
+	}
+}
+
+func TestClientHistorySanitize(t *testing.T) {
+	b := chT0.Unix()
+	h := &ClientHistory{
+		Polled: []PolledPoint{
+			{T: b - 31*86400, Ms: 1000},            // older than newest-30 d
+			{T: b - 7200, Ms: 0},                   // empty
+			{T: b + 1, Ms: 1000},                   // misaligned
+			{T: b, Ms: 1000},                       // ok
+			{T: b - 7200, Ms: 1000},                // out of order
+			{T: b + 7200, Ms: (7200 + 601) * 1000}, // impossible polling time
+			{T: b + 14400, Ms: 2000},               // ok
+		},
+	}
+	h.sanitize()
+	if h.MACs == nil {
+		t.Fatal("nil MACs")
+	}
+	if len(h.Polled) != 2 || h.Polled[0].T != b || h.Polled[1].T != b+14400 {
+		t.Fatalf("polled %+v", h.Polled)
+	}
+	h.MACs = map[string][]ClientPoint{
+		"EMPTY": {},
+		"ZERO":  {{T: b}},
+		"A": {
+			{T: b - 31*86400, Rx: 1},
+			{T: b + 1, Rx: 1},
+			{T: b, Rx: 1},
+			{T: b - 7200, Tx: 1},
+			{T: b + 7200, Tx: 2},
+		},
+	}
+	h.sanitize()
+	if _, ok := h.MACs["EMPTY"]; ok {
+		t.Fatal("empty MAC kept")
+	}
+	if _, ok := h.MACs["ZERO"]; ok {
+		t.Fatal("MAC with only zero buckets kept")
+	}
+	if a := h.MACs["A"]; len(a) != 2 || a[0].T != b || a[1].T != b+7200 {
+		t.Fatalf("A %+v", a)
+	}
+}
+
+func TestCapClientHistory(t *testing.T) {
+	old := maxClientHistMACs
+	t.Cleanup(func() { maxClientHistMACs = old })
+	maxClientHistMACs = 2
+	b := chT0.Unix()
+	h := &ClientHistory{MACs: map[string][]ClientPoint{
+		"A": {{T: b, Rx: 1}},
+		"B": {{T: b + 7200, Rx: 1}},
+		"C": {{T: b + 14400, Rx: 1}},
+	}}
+	n := capClientHist(h, maxClientHistMACs, func(mac string) bool { return mac == "A" })
+	if n != 1 || len(h.MACs) != 2 || h.MACs["A"] == nil || h.MACs["C"] == nil {
+		t.Fatalf("evicted %d, left %v", n, h.MACs)
+	}
+}

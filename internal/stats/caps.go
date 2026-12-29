@@ -15,6 +15,8 @@ var (
 	maxClientMACs  = 2048 // ClientDaily, ClientLastSeen
 	maxClientPorts = 4096 // ClientPorts
 	maxDailyIfaces = 256  // Daily
+
+	maxClientHistMACs = 256 // ClientHistory.MACs (about 9 KB per MAC at most)
 )
 
 // capDaily evicts the keys of m with the oldest last-seen day (ties by key)
