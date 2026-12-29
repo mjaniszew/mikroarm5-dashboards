@@ -475,34 +475,67 @@
     return b;
   }
 
+  // clientCells builds the cells of one client, shared by the Clients table and
+  // the client stats tile: [[label, td], ...].
+  function clientCells(c, wifi) {
+    var v6 = c.ipv6 || [], ago = c.lastSeenAgo, ip = el('div', 'ipcell'), b, out = [];
+    function add(lbl, cell) { out.push([lbl, cell]); return cell; }
+    lines(add('Client Details', td('')), dash(c.name), dash(c.mac), 'name' + (c.name ? '' : ' unnamed'), 'mono');
+    lines(ip, dash(c.ip), v6[0] || 'No IPv6', 'mono', v6.length ? 'mono' : '').lastChild.title = v6.join('\n');
+    b = ip.appendChild(el('span', 'chip ' + (c.dhcp ? 'dhcp' : 'static'), c.dhcp ? 'DHCP' : 'Static'));
+    b.title = c.dhcp ? 'DHCP (' + (c.staticLease ? 'static' : 'dynamic') + ' lease)' : 'Static';
+    add('IP', td('')).appendChild(ip);
+    b = lines(add('Status', td('')), '', 'Last seen: ' + (ago == null ? '-' : ago < 5 ? 'just now' : fmtDur(ago) + ' ago'), '', '');
+    b.firstChild.appendChild(el('span', 'chip ' + (c.active ? 'ok' : 'off'), c.active ? 'Active' : 'Inactive'));
+    b.lastChild.title = fmtDate(c.lastSeen);
+    var ic = add('Interface', td(''));
+    if (c.interface) { ic.appendChild(el('span', 'chip', c.interface)); } else { ic.textContent = '-'; }
+    add('VLAN', td('num', dash(c.vlan)));
+    if (wifi) { add('Wi-Fi', td('', dash(c.ssid))); }
+    add('In Speed', td('num rx', fmtBps(c.rxBps)));
+    add('Out Speed', td('num tx', fmtBps(c.txBps)));
+    add('Data Received (30 days)', td('num vol', fmtBytes(c.rx30d)));
+    add('Data Sent (30 days)', td('num vol', fmtBytes(c.tx30d)));
+    return out;
+  }
+
   function renderClientList(id, list, wifi) {
     var body = document.querySelector('#' + id + '-clients tbody');
     if (!body) { return; }
     body.textContent = '';
     list.forEach(function (c) {
-      var tr = el('tr'), v6 = c.ipv6 || [], ago = c.lastSeenAgo, ip = el('div', 'ipcell'), b;
-      lines(tr.appendChild(td('')), dash(c.name), dash(c.mac), 'name' + (c.name ? '' : ' unnamed'), 'mono');
-      lines(ip, dash(c.ip), v6[0] || 'No IPv6', 'mono', v6.length ? 'mono' : '').lastChild.title = v6.join('\n');
-      b = ip.appendChild(el('span', 'chip ' + (c.dhcp ? 'dhcp' : 'static'), c.dhcp ? 'DHCP' : 'Static'));
-      b.title = c.dhcp ? 'DHCP (' + (c.staticLease ? 'static' : 'dynamic') + ' lease)' : 'Static';
-      tr.appendChild(td('')).appendChild(ip);
-      b = lines(tr.appendChild(td('')), '', 'Last seen: ' + (ago == null ? '-' : ago < 5 ? 'just now' : fmtDur(ago) + ' ago'), '', '');
-      b.firstChild.appendChild(el('span', 'chip ' + (c.active ? 'ok' : 'off'), c.active ? 'Active' : 'Inactive'));
-      b.lastChild.title = fmtDate(c.lastSeen);
-      var ic = td('');
-      if (c.interface) { ic.appendChild(el('span', 'chip', c.interface)); } else { ic.textContent = '-'; }
-      tr.appendChild(ic);
-      tr.appendChild(td('num', dash(c.vlan)));
-      if (wifi) { tr.appendChild(td('', dash(c.ssid))); }
-      tr.appendChild(td('num rx', fmtBps(c.rxBps)));
-      tr.appendChild(td('num tx', fmtBps(c.txBps)));
-      tr.appendChild(td('num vol', fmtBytes(c.rx30d)));
-      tr.appendChild(td('num vol', fmtBytes(c.tx30d)));
+      var tr = el('tr', 'link'), href = '/client_stats/' + c.id;
+      tr.tabIndex = 0;
+      tr.dataset.href = href;
+      clientCells(c, wifi).forEach(function (cell) { tr.appendChild(cell[1]); });
+      var name = tr.querySelector('.name'), a = el('a', '', name.textContent);
+      a.href = href;
+      name.textContent = '';
+      name.appendChild(a);
       body.appendChild(tr);
     });
     $(id + '-clients').hidden = !list.length;
     $(id + '-empty').hidden = !!list.length;
     setText(id + '-count', String(list.length));
+  }
+
+  // initClientRows makes the rows of one clients table open the client page;
+  // the listeners sit on the tbody, which survives the per-poll row rebuilds.
+  function initClientRows(id) {
+    var body = document.querySelector('#' + id + '-clients tbody');
+    if (!body) { return; }
+    body.addEventListener('click', function (ev) {
+      var tr = ev.target.closest('tr.link'), sel = window.getSelection && window.getSelection();
+      if (!tr || ev.target.closest('a') || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) { return; }
+      if (sel && sel.toString()) { return; } // copying e.g. a MAC must not navigate
+      window.location.href = tr.dataset.href;
+    });
+    body.addEventListener('keydown', function (ev) {
+      var tr = ev.target;
+      if (ev.key !== 'Enter' || !tr.classList.contains('link')) { return; }
+      ev.preventDefault();
+      window.location.href = tr.dataset.href;
+    });
   }
 
   function renderClients(d) {
@@ -565,7 +598,7 @@
   initClock();
   var feeds = [['/api/dashboard', page === 'home' ? renderDashboard : renderPill]];
   if (page === 'network') { feeds.push(['/api/interfaces', renderInterfaces]); poll('/api/network/history', renderNetHistory, 60000); }
-  if (page === 'clients') { feeds.push(['/api/clients', renderClients]); }
+  if (page === 'clients') { feeds.push(['/api/clients', renderClients]); initClientRows('wired'); initClientRows('wireless'); }
   live(feeds);
   if (page === 'settings') { initSettings(); }
   if (page === 'system') { poll('/api/system/history', renderSystem, 60000); }
