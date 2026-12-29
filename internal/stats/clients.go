@@ -412,8 +412,8 @@ func dropHidden(rows []clientRow, lastSeen []time.Time, t clientTables, now time
 	return keptRows, keptSeen
 }
 
-// forgetHidden deletes the 30-day traffic and remembered port of every
-// hidden client (see isHidden; last activity from clientLastSeen), listed or
+// forgetHidden deletes the 30-day traffic, remembered port and traffic
+// history of every hidden client (see isHidden; last activity from clientLastSeen), listed or
 // not: they are used only by the Clients page. Must run after this poll's
 // last seen times are stored. The last seen time itself is kept (pruned
 // after 30 days) so a leftover ARP entry does not list a gone client again
@@ -428,6 +428,7 @@ func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 		if isHidden(mac, last, t, now) {
 			delete(p.ClientDaily, mac)
 			delete(p.ClientPorts, mac)
+			delete(p.ClientHistory.MACs, mac)
 			n++
 		}
 	}
@@ -435,6 +436,9 @@ func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 		forget(mac)
 	}
 	for mac := range p.ClientPorts {
+		forget(mac)
+	}
+	for mac := range p.ClientHistory.MACs {
 		forget(mac)
 	}
 	return n
@@ -662,6 +666,10 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	}
 	baseline := c.prevClientsTick.IsZero() || c.clientsReboot
 	perMAC, next := attribute(cd.Conns, c.lastConns, baseline, ipToMAC)
+	var elapsed float64
+	if !baseline {
+		elapsed = now.Sub(c.prevClientsTick).Seconds()
+	}
 	// live rates of MACs with several rows are per address, so the device's
 	// traffic is not shown on each of its rows
 	var perIP map[string]Bytes
@@ -688,6 +696,11 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 			days[today] = d
 		}
 	}
+	ch := st.p.ClientHistory
+	if record {
+		ch.Add(now, perMAC, elapsed) // baseline: elapsed 0, nothing recorded
+		ch.expire(now)
+	}
 	pruneDaily(st.p.ClientDaily, cutoff, latest)
 	// the caps never evict current clients (rows) or current bridge hosts
 	current := make(map[string]bool, len(rows)+len(ports))
@@ -707,17 +720,14 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 	}
 	pruneLastSeen(st.p.ClientLastSeen, now)
 	capLastSeen(st.p.ClientLastSeen, maxClientMACs, isCurrent)
+	capClientHist(ch, maxClientHistMACs, isCurrent)
 
-	var elapsed float64
-	if !baseline {
-		elapsed = now.Sub(c.prevClientsTick).Seconds()
-	}
 	views := make([]ClientView, 0, len(rows))
 	for i, r := range rows {
 		v := ClientView{MAC: r.MAC, Name: r.Name, IP: r.IP, Interface: r.Interface,
 			VLAN: r.VLAN, SSID: r.SSID, Wireless: r.Wireless,
 			IPv6: r.IPv6, DHCP: r.DHCP, StaticLease: r.StaticLease,
-			LastSeen: lastSeen[i], Active: isActive(lastSeen[i], now)}
+			LastSeen: lastSeen[i], Active: isActive(lastSeen[i], now), Old: r.Old}
 		b := perMAC[r.MAC]
 		if multi[r.MAC] {
 			b = perIP[r.IP]

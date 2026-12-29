@@ -63,6 +63,10 @@ type Persisted struct {
 	// TrafficHistory is the per-interface traffic history of the Network page.
 	TrafficHistory *TrafficHistory `json:"trafficHistory,omitempty"`
 
+	// ClientHistory is the per-client 2 h traffic history of the client
+	// stats page.
+	ClientHistory *ClientHistory `json:"clientHistory,omitempty"`
+
 	// WANStatus is the online/offline history per configured WAN interface.
 	WANStatus map[string]WANTrack `json:"wanStatus,omitempty"`
 }
@@ -124,6 +128,7 @@ type ClientView struct {
 	StaticLease              bool      // DHCP from a static lease (reservation)
 	Active                   bool      // activity within the last 60 s
 	LastSeen                 time.Time // last activity; zero = unknown
+	Old                      bool      // older lease of a device with several; the device-wide data belongs to its current row
 }
 
 // Snapshot is the latest view of the router state.
@@ -171,6 +176,7 @@ func emptyPersisted() Persisted {
 		ClientLastSeen:  map[string]int64{},
 		ResourceHistory: NewHistory(),
 		TrafficHistory:  NewTrafficHistory(),
+		ClientHistory:   NewClientHistory(),
 	}
 }
 
@@ -292,6 +298,7 @@ func (s *State) Export() Persisted {
 		CountersAt:        s.p.CountersAt,
 		ResourceHistory:   s.p.ResourceHistory.clone(),
 		TrafficHistory:    s.p.TrafficHistory.clone(),
+		ClientHistory:     s.p.ClientHistory.clone(),
 	}
 	for k, b := range s.p.LastCounters {
 		out.LastCounters[k] = b
@@ -354,6 +361,12 @@ func (s *State) Import(p Persisted) {
 	} else {
 		p.TrafficHistory = p.TrafficHistory.clone() // not aliased with the caller
 		p.TrafficHistory.sanitize()
+	}
+	if p.ClientHistory == nil {
+		p.ClientHistory = NewClientHistory()
+	} else {
+		p.ClientHistory = p.ClientHistory.clone() // not aliased with the caller
+		p.ClientHistory.sanitize()
 	}
 	fillNilDays(p.Daily)
 	fillNilDays(p.ClientDaily)

@@ -1,0 +1,127 @@
+package stats
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// newEnv starts at 12:00 local, a 2 h boundary in whole-hour UTC offsets, so
+// the 5 s ticks below stay inside one bucket.
+func TestClientHistoryRecorded(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.c.setClients(clientA(0, 0), nil)
+	e.tick(t, 0) // baseline: nothing recorded
+	if p := e.st.Export(); len(p.ClientHistory.Polled) != 0 || len(p.ClientHistory.MACs) != 0 {
+		t.Fatalf("baseline recorded %+v", p.ClientHistory)
+	}
+	e.c.setClients(clientA(500, 1000), nil)
+	e.tick(t, 5*time.Second)
+	e.c.setClients(clientA(1000, 2000), nil)
+	s := e.tick(t, 5*time.Second)
+
+	h := e.st.Export().ClientHistory
+	if len(h.Polled) != 1 || h.Polled[0].Ms != 10000 {
+		t.Fatalf("polled %+v", h.Polled)
+	}
+	pts := h.MACs["AA:01"]
+	if len(pts) != 1 || pts[0].Rx != 2000 || pts[0].Tx != 1000 || pts[0].T != h.Polled[0].T {
+		t.Fatalf("AA:01 %+v", pts)
+	}
+	v := findClient(t, s, "AA:01")
+	if v.Rx30d != pts[0].Rx || v.Tx30d != pts[0].Tx {
+		t.Fatalf("history %+v != 30-day totals %d/%d", pts[0], v.Rx30d, v.Tx30d)
+	}
+}
+
+func TestClientHistoryNotRecordedWithoutClock(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	e.now = unsetClock
+	e.c.setClients(clientA(0, 0), nil)
+	e.tick(t, 0)
+	e.c.setClients(clientA(500, 1000), nil)
+	e.tick(t, 5*time.Second)
+	if h := e.st.Export().ClientHistory; len(h.Polled) != 0 || len(h.MACs) != 0 {
+		t.Fatalf("recorded %+v", h)
+	}
+}
+
+func recentHistory(now time.Time, macs ...string) *ClientHistory {
+	t := now.Unix() - now.Unix()%monthlyStep - monthlyStep
+	h := &ClientHistory{Polled: []PolledPoint{{T: t, Ms: 5000}}, MACs: map[string][]ClientPoint{}}
+	for _, mac := range macs {
+		h.MACs[mac] = []ClientPoint{{T: t, Rx: 1, Tx: 1}}
+	}
+	return h
+}
+
+// a hidden client loses its history with its 30-day totals; HX:01 has only
+// history (never seen, not on the router)
+func TestClientHistoryForgottenWhenHidden(t *testing.T) {
+	e := newEnv(t, eth(0, 0))
+	p := goneState(e.now, 24*time.Hour+time.Minute)
+	p.ClientHistory = recentHistory(e.now, "AA:01", "WT:01", "ST:01", "GN:01", "HX:01")
+	e.st.Import(p)
+	e.c.setClients(goneClients(), nil)
+	e.tick(t, 0)
+	h := e.st.Export().ClientHistory
+	for _, mac := range []string{"ST:01", "GN:01", "HX:01"} {
+		if _, ok := h.MACs[mac]; ok {
+			t.Errorf("%s history kept", mac)
+		}
+	}
+	for _, mac := range []string{"AA:01", "WT:01"} {
+		if _, ok := h.MACs[mac]; !ok {
+			t.Errorf("%s history dropped", mac)
+		}
+	}
+}
+
+func TestClientHistoryCapKeepsCurrent(t *testing.T) {
+	old := maxClientHistMACs
+	t.Cleanup(func() { maxClientHistMACs = old })
+	for _, tc := range []struct {
+		cap  int
+		want []string
+	}{{1, []string{"AA:01"}}, {2, []string{"AA:01", "OLD:01"}}} {
+		maxClientHistMACs = tc.cap
+		e := newEnv(t, eth(0, 0))
+		// OLD:01 is not on the router but seen 1 h ago, so it is not hidden
+		e.st.Import(Persisted{ClientLastSeen: map[string]int64{"OLD:01": e.now.Add(-time.Hour).Unix()},
+			ClientHistory: recentHistory(e.now, "OLD:01")})
+		e.c.setClients(clientA(0, 0), nil)
+		e.tick(t, 0)
+		e.c.setClients(clientA(500, 1000), nil)
+		e.tick(t, 5*time.Second)
+		var got []string
+		for mac := range e.st.Export().ClientHistory.MACs {
+			got = append(got, mac)
+		}
+		if len(got) == 2 && got[0] > got[1] {
+			got[0], got[1] = got[1], got[0]
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("cap %d: MACs %v want %v", tc.cap, got, tc.want)
+		}
+	}
+}
+
+func TestClientHistoryExportImport(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	st := NewState()
+	if h := st.Export().ClientHistory; h == nil || h.MACs == nil {
+		t.Fatalf("new state history %+v", h)
+	}
+	st.Import(Persisted{})
+	if h := st.Export().ClientHistory; h == nil || h.MACs == nil {
+		t.Fatalf("imported nil history %+v", h)
+	}
+	in := recentHistory(now, "A")
+	st.Import(Persisted{ClientHistory: in})
+	in.MACs["A"][0].Rx = 99 // not aliased with the caller
+	st2 := NewState()
+	st2.Import(st.Export())
+	if got := st2.Export().ClientHistory; !reflect.DeepEqual(got, recentHistory(now, "A")) {
+		t.Fatalf("round trip %+v", got)
+	}
+}
