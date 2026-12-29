@@ -1,0 +1,153 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
+)
+
+func sampleLogs() []routeros.LogEntry {
+	return []routeros.LogEntry{
+		{ID: "*1", Time: "2026-12-29 10:00:00", Topics: []string{"system", "info", "account"}, Message: "user admin logged in from 12.0.0.1 via winbox"},
+		{ID: "*2", Time: "2026-12-29 10:01:00", Topics: []string{"dhcp", "info"}, Message: "lan-dhcp assigned 12.0.1.10"},
+		{ID: "*3", Time: "2026-12-29 10:02:00", Topics: []string{"system", "error", "critical"}, Message: "Login failure for user admin from 12.0.0.1 via ssh"},
+		{ID: "*4", Time: "2026-12-29 10:03:00", Topics: []string{"firewall", "warning"}, Message: "input: in:wan_eth1"},
+	}
+}
+
+func getLogs(t *testing.T, e *env, c *http.Cookie, q string) (int, map[string]any) {
+	t.Helper()
+	w := e.do(httptest.NewRequest("GET", "/api/logs?q="+url.QueryEscape(q), nil), c)
+	m, _ := decode(t, w).(map[string]any)
+	return w.Code, m
+}
+
+func logIDs(m map[string]any) []string {
+	got := []string{}
+	for _, l := range m["logs"].([]any) {
+		got = append(got, l.(map[string]any)["id"].(string))
+	}
+	return got
+}
+
+func TestLogsJSON(t *testing.T) {
+	e := newEnv(t)
+	e.logs.entries = sampleLogs()
+	code, m := getLogs(t, e, e.login(t), "")
+	if code != 200 {
+		t.Fatalf("code %d", code)
+	}
+	logs := m["logs"].([]any)
+	if strings.Join(logIDs(m), ",") != "*1,*2,*3,*4" {
+		t.Fatalf("order %v", logIDs(m))
+	}
+	first := logs[0].(map[string]any)
+	if first["time"] != "2026-12-29 10:00:00" || first["topics"] != "system, info, account" ||
+		first["message"] != "user admin logged in from 12.0.0.1 via winbox" || first["level"] != "" {
+		t.Errorf("first %v", first)
+	}
+	if l := logs[2].(map[string]any)["level"]; l != "error" {
+		t.Errorf("error level %v", l)
+	}
+	if l := logs[3].(map[string]any)["level"]; l != "warning" {
+		t.Errorf("warning level %v", l)
+	}
+	if _, ok := m["nextRefreshMs"].(float64); !ok {
+		t.Error("nextRefreshMs missing")
+	}
+	if m["total"] != 4.0 || m["truncated"] != false {
+		t.Errorf("total/truncated %v %v", m["total"], m["truncated"])
+	}
+}
+
+func TestLogsFilterContainsMessageOnly(t *testing.T) {
+	e := newEnv(t)
+	e.logs.entries = sampleLogs()
+	c := e.login(t)
+	for q, want := range map[string][]string{
+		"12.0.0.1":   {"*1", "*3"},
+		"LOGIN":      {"*3"}, // case-insensitive
+		"dhcp":       {"*2"},
+		"account":    {},     // topics are not searched
+		"10:00":      {},     // time is not searched
+		"  12.0.1. ": {"*2"}, // trimmed
+	} {
+		code, m := getLogs(t, e, c, q)
+		if code != 200 {
+			t.Fatalf("q=%q: %d", q, code)
+		}
+		if got := logIDs(m); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("q=%q: got %v want %v", q, got, want)
+		}
+		if m["total"] != 4.0 {
+			t.Errorf("q=%q: total %v, want unfiltered count 4", q, m["total"])
+		}
+	}
+}
+
+func TestLogsFreshEveryRequest(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	e.logs.entries = sampleLogs()[:1]
+	getLogs(t, e, c, "")
+	e.logs.entries = sampleLogs()
+	_, m := getLogs(t, e, c, "")
+	if len(logIDs(m)) != 4 || e.logs.calls != 2 {
+		t.Fatalf("not refetched: %d logs, %d calls", len(logIDs(m)), e.logs.calls)
+	}
+}
+
+func TestLogsCapKeepsNewest(t *testing.T) {
+	e := newEnv(t)
+	for i := range maxLogs + 10 {
+		e.logs.entries = append(e.logs.entries, routeros.LogEntry{ID: fmt.Sprint(i), Message: "m"})
+	}
+	_, m := getLogs(t, e, e.login(t), "")
+	ids := logIDs(m)
+	if len(ids) != maxLogs || ids[0] != "10" || ids[len(ids)-1] != fmt.Sprint(maxLogs+9) || m["truncated"] != true {
+		t.Fatalf("len %d first %v truncated %v", len(ids), ids[0], m["truncated"])
+	}
+}
+
+func TestLogsRouterError(t *testing.T) {
+	e := newEnv(t)
+	e.logs.err = errors.New("routeros: GET /log: connection refused")
+	code, m := getLogs(t, e, e.login(t), "")
+	if code != http.StatusBadGateway || !strings.Contains(fmt.Sprint(m["error"]), "connection refused") {
+		t.Fatalf("%d %v", code, m)
+	}
+}
+
+func TestLogsBadQuery(t *testing.T) {
+	e := newEnv(t)
+	if code, m := getLogs(t, e, e.login(t), strings.Repeat("x", 201)); code != 400 || m["error"] == nil {
+		t.Errorf("long q: %d %v", code, m)
+	}
+	if e.logs.calls != 0 {
+		t.Error("router queried for a rejected request")
+	}
+}
+
+func TestLogsUnauthenticatedSkipsRouter(t *testing.T) {
+	e := newEnv(t)
+	if w := e.do(httptest.NewRequest("GET", "/api/logs", nil), nil); w.Code != 401 {
+		t.Errorf("unauthenticated: %d", w.Code)
+	}
+	if e.logs.calls != 0 {
+		t.Error("router queried for an unauthenticated request")
+	}
+}
+
+func TestLogsEmptyIsArray(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(httptest.NewRequest("GET", "/api/logs", nil), e.login(t))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"logs":[]`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}

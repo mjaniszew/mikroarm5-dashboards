@@ -27,6 +27,18 @@ type stubClient struct {
 	cerr  error                // returned by Clients when set
 }
 
+// stubLogs is the router log reader given to the handler.
+type stubLogs struct {
+	entries []routeros.LogEntry
+	err     error
+	calls   int
+}
+
+func (s *stubLogs) Logs(context.Context) ([]routeros.LogEntry, error) {
+	s.calls++
+	return s.entries, s.err
+}
+
 func (s *stubClient) Resource(context.Context) (routeros.Resource, error) {
 	return routeros.Resource{CPULoad: 13, CPUCount: 2, FreeMem: 50, TotalMem: 100, FreeHDD: 0, TotalHDD: 0,
 		Uptime: 6418 * time.Second, Version: "7.25.3", Board: "hEX S"}, nil
@@ -90,6 +102,7 @@ type env struct {
 	persist int
 	perr    error
 	poll    time.Duration // POLL_INTERVAL given to the handler
+	logs    *stubLogs
 }
 
 func newEnv(t *testing.T) *env {
@@ -99,7 +112,7 @@ func newEnv(t *testing.T) *env {
 
 func newEnvPoll(t *testing.T, poll time.Duration) *env {
 	t.Helper()
-	e := &env{st: stats.NewState(), stub: &stubClient{}, poll: poll}
+	e := &env{st: stats.NewState(), stub: &stubClient{}, poll: poll, logs: &stubLogs{}}
 	e.clk = time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
 	now := func() time.Time { return e.clk }
 	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -108,7 +121,7 @@ func newEnvPoll(t *testing.T, poll time.Duration) *env {
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
 	e.now = e.clk
 	lim := newLimiter(func() time.Time { return e.now }, 0)
-	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now, poll)
+	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now, poll, e.logs)
 	return e
 }
 
@@ -177,7 +190,7 @@ func TestHealthzNoAuth(t *testing.T) {
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
 	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history", "/api/network/history",
-		"/api/clients/aabbcc000001", "/api/clients/aabbcc000001/history"} {
+		"/api/clients/aabbcc000001", "/api/clients/aabbcc000001/history", "/api/logs"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -1063,7 +1076,7 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 func TestNetworkHistoryEmptySeriesNotNull(t *testing.T) {
 	e := newEnv(t)
 	e.st = stats.NewState() // no ticks, no graphed interfaces
-	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll)
+	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll, e.logs)
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c).Body.String()
 	if n := strings.Count(body, `"series":[]`); n != 4 {

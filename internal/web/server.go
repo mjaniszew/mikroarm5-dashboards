@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/auth"
+	"github.com/mjaniszew/mikroarm5-dashboards/internal/routeros"
 	"github.com/mjaniszew/mikroarm5-dashboards/internal/stats"
 )
 
@@ -25,15 +26,17 @@ type server struct {
 	lim        *limiter
 	now        func() time.Time
 	poll       time.Duration // POLL_INTERVAL; also the UI refresh interval
+	logs       routeros.LogReader
 }
 
 // New builds the HTTP handler. poll is the router polling interval; the
-// web UI refreshes at the same rate.
-func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, poll time.Duration) http.Handler {
-	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay), time.Now, poll)
+// web UI refreshes at the same rate. logs reads the router log for the Logs
+// page, on demand.
+func New(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, poll time.Duration, logs routeros.LogReader) http.Handler {
+	return newHandler(st, a, persistNow, logger, newLimiter(nil, loginFailDelay), time.Now, poll, logs)
 }
 
-func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter, now func() time.Time, poll time.Duration) http.Handler {
+func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logger *slog.Logger, lim *limiter, now func() time.Time, poll time.Duration, logs routeros.LogReader) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -43,7 +46,7 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 	if poll <= 0 {
 		poll = 5 * time.Second
 	}
-	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim, now: now, poll: poll}
+	s := &server{st: st, auth: a, persistNow: persistNow, log: logger, lim: lim, now: now, poll: poll, logs: logs}
 	s.pages = loadPages()
 
 	mux := http.NewServeMux()
@@ -63,6 +66,7 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 	mux.Handle("GET /api/clients/{id}/history", protect(http.HandlerFunc(s.apiClientHistory)))
 	mux.Handle("GET /api/system/history", protect(http.HandlerFunc(s.apiSystemHistory)))
 	mux.Handle("GET /api/network/history", protect(http.HandlerFunc(s.apiNetworkHistory)))
+	mux.Handle("GET /api/logs", protect(http.HandlerFunc(s.apiLogs)))
 	mux.Handle("GET /api/settings", protect(http.HandlerFunc(s.apiGetSettings)))
 	mux.Handle("POST /api/settings", protect(http.HandlerFunc(s.apiPostSettings)))
 
