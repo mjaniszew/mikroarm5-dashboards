@@ -59,6 +59,8 @@ func newHandler(st *stats.State, a *auth.Manager, persistNow func() error, logge
 	mux.Handle("GET /api/dashboard", protect(http.HandlerFunc(s.apiDashboard)))
 	mux.Handle("GET /api/interfaces", protect(http.HandlerFunc(s.apiInterfaces)))
 	mux.Handle("GET /api/clients", protect(http.HandlerFunc(s.apiClients)))
+	mux.Handle("GET /api/clients/{id}", protect(http.HandlerFunc(s.apiClient)))
+	mux.Handle("GET /api/clients/{id}/history", protect(http.HandlerFunc(s.apiClientHistory)))
 	mux.Handle("GET /api/system/history", protect(http.HandlerFunc(s.apiSystemHistory)))
 	mux.Handle("GET /api/network/history", protect(http.HandlerFunc(s.apiNetworkHistory)))
 	mux.Handle("GET /api/settings", protect(http.HandlerFunc(s.apiGetSettings)))
@@ -301,6 +303,7 @@ func (s *server) apiInterfaces(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientJSON struct {
+	ID        string  `json:"id"` // URL id, see clientID
 	MAC       string  `json:"mac"`
 	Name      string  `json:"name"`
 	IP        string  `json:"ip"`
@@ -311,6 +314,7 @@ type clientJSON struct {
 	TxBps     float64 `json:"txBps"`
 	Rx30d     uint64  `json:"rx30d"`
 	Tx30d     uint64  `json:"tx30d"`
+	Wireless  bool    `json:"wireless"`
 
 	IPv6        []string `json:"ipv6"`        // best first; empty when none
 	DHCP        bool     `json:"dhcp"`        // false = static IP
@@ -328,6 +332,24 @@ type clientsJSON struct {
 	UpdatedAt string       `json:"updatedAt"`
 }
 
+// toClientJSON converts a client row; at is the time of its clients fetch,
+// the reference for lastSeenAgo.
+func toClientJSON(c stats.ClientView, at time.Time) clientJSON {
+	j := clientJSON{ID: clientID(c.MAC), MAC: c.MAC, Name: c.Name, IP: c.IP, Interface: c.Interface, SSID: c.SSID,
+		RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d, Wireless: c.Wireless,
+		IPv6: nonNil(c.IPv6), DHCP: c.DHCP, StaticLease: c.StaticLease, Active: c.Active}
+	if !c.LastSeen.IsZero() {
+		j.LastSeen = c.LastSeen.Format(time.RFC3339)
+		ago := max(int64(at.Sub(c.LastSeen)/time.Second), 0)
+		j.LastSeenAgo = &ago
+	}
+	if c.VLAN != 0 {
+		v := c.VLAN
+		j.VLAN = &v
+	}
+	return j
+}
+
 func buildClients(sn stats.Snapshot) clientsJSON {
 	out := clientsJSON{Wired: []clientJSON{}, Wireless: []clientJSON{},
 		Stale: sn.ClientsError != "", Error: sn.ClientsError}
@@ -335,18 +357,7 @@ func buildClients(sn stats.Snapshot) clientsJSON {
 		out.UpdatedAt = sn.ClientsAt.Format(time.RFC3339)
 	}
 	for _, c := range sn.Clients {
-		j := clientJSON{MAC: c.MAC, Name: c.Name, IP: c.IP, Interface: c.Interface, SSID: c.SSID,
-			RxBps: c.RxBps, TxBps: c.TxBps, Rx30d: c.Rx30d, Tx30d: c.Tx30d,
-			IPv6: nonNil(c.IPv6), DHCP: c.DHCP, StaticLease: c.StaticLease, Active: c.Active}
-		if !c.LastSeen.IsZero() {
-			j.LastSeen = c.LastSeen.Format(time.RFC3339)
-			ago := max(int64(sn.ClientsAt.Sub(c.LastSeen)/time.Second), 0)
-			j.LastSeenAgo = &ago
-		}
-		if c.VLAN != 0 {
-			v := c.VLAN
-			j.VLAN = &v
-		}
+		j := toClientJSON(c, sn.ClientsAt)
 		if c.Wireless {
 			out.Wireless = append(out.Wireless, j)
 		} else {
@@ -359,6 +370,63 @@ func buildClients(sn stats.Snapshot) clientsJSON {
 func (s *server) apiClients(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, buildClients(s.st.Snapshot()))
+}
+
+type clientDetailJSON struct {
+	ID            string      `json:"id"`
+	MAC           string      `json:"mac"`
+	Client        *clientJSON `json:"client"` // null: not on the router now, but has stored data
+	Stale         bool        `json:"stale"`
+	Error         string      `json:"error"`
+	UpdatedAt     string      `json:"updatedAt"`
+	NextRefreshMs int64       `json:"nextRefreshMs"` // see dashboardJSON
+}
+
+type clientHistoryJSON struct {
+	Step      int64                   `json:"step"`
+	Window    int64                   `json:"window"`
+	Points    []stats.ClientPointView `json:"points"`
+	Stale     bool                    `json:"stale"`
+	UpdatedAt string                  `json:"updatedAt"`
+}
+
+// lookupClient resolves the {id} path value to a known client's MAC.
+func (s *server) lookupClient(r *http.Request) (string, stats.ClientDetail, bool) {
+	mac, ok := parseClientID(r.PathValue("id"))
+	if !ok {
+		return "", stats.ClientDetail{}, false
+	}
+	d, found := s.st.Client(mac)
+	return mac, d, found
+}
+
+func (s *server) apiClient(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	mac, d, ok := s.lookupClient(r)
+	if !ok {
+		jsonError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	out := clientDetailJSON{ID: clientID(mac), MAC: mac, Stale: d.Stale, Error: d.Error,
+		UpdatedAt:     rfc3339(d.UpdatedAt),
+		NextRefreshMs: nextRefresh(s.st.Snapshot().UpdatedAt, s.now(), s.poll).Milliseconds()}
+	if d.Client != nil {
+		j := toClientJSON(*d.Client, d.UpdatedAt)
+		out.Client = &j
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *server) apiClientHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	mac, _, ok := s.lookupClient(r)
+	if !ok {
+		jsonError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	h := s.st.ClientHistory(s.now(), mac)
+	writeJSON(w, 200, clientHistoryJSON{Step: h.Step, Window: h.Window, Points: h.Points,
+		Stale: h.Stale, UpdatedAt: rfc3339(h.UpdatedAt)})
 }
 
 type settingsJSON struct {

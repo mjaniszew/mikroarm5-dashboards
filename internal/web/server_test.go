@@ -176,7 +176,8 @@ func TestHealthzNoAuth(t *testing.T) {
 
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history", "/api/network/history"} {
+	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history", "/api/network/history",
+		"/api/clients/aabbcc000001", "/api/clients/aabbcc000001/history"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -418,7 +419,7 @@ func TestClientsJSON(t *testing.T) {
 		t.Fatalf("wired %v wireless %v", wired, m["wireless"])
 	}
 	lap := wired[0].(map[string]any)
-	if got := strings.Join(keys(lap), ","); got != "active,dhcp,interface,ip,ipv6,lastSeen,lastSeenAgo,mac,name,rx30d,rxBps,ssid,staticLease,tx30d,txBps,vlan" {
+	if got := strings.Join(keys(lap), ","); got != "active,dhcp,id,interface,ip,ipv6,lastSeen,lastSeenAgo,mac,name,rx30d,rxBps,ssid,staticLease,tx30d,txBps,vlan,wireless" {
 		t.Fatalf("item keys %s", got)
 	}
 	if lap["name"] != "laptop" || lap["ip"] != "12.0.1.10" || lap["interface"] != "ether2" ||
@@ -431,6 +432,92 @@ func TestClientsJSON(t *testing.T) {
 	}
 	if lap["rx30d"].(float64) != 100_000 || lap["tx30d"].(float64) != 10_000 {
 		t.Fatalf("30d %v", lap)
+	}
+	for _, r := range wired {
+		row := r.(map[string]any)
+		if row["id"] != clientID(row["mac"].(string)) || row["wireless"] != false {
+			t.Errorf("row id/wireless %v", row)
+		}
+	}
+}
+
+func TestClientDetailJSON(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	lap := getClients(t, e, c)["wired"].([]any)[0].(map[string]any)
+	w := e.do(httptest.NewRequest("GET", "/api/clients/aabbcc000001", nil), c)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	m := decode(t, w).(map[string]any)
+	if got := strings.Join(keys(m), ","); got != "client,error,id,mac,nextRefreshMs,stale,updatedAt" {
+		t.Fatalf("keys %s", got)
+	}
+	if m["id"] != "aabbcc000001" || m["mac"] != "AA:BB:CC:00:00:01" || m["stale"] != false || m["error"] != "" {
+		t.Fatalf("%v", m)
+	}
+	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	if ms, ok := m["nextRefreshMs"].(float64); !ok || ms <= 0 {
+		t.Fatalf("nextRefreshMs %v", m["nextRefreshMs"])
+	}
+	got, _ := json.Marshal(m["client"])
+	want, _ := json.Marshal(lap)
+	if string(got) != string(want) {
+		t.Fatalf("client %s\nrow    %s", got, want)
+	}
+	// separated and upper-case forms are accepted too
+	if w := e.do(httptest.NewRequest("GET", "/api/clients/AA-BB-CC-00-00-01", nil), c); w.Code != 200 {
+		t.Fatalf("dashed id: %d", w.Code)
+	}
+}
+
+func TestClientDetailNotFound(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	for _, id := range []string{"ffffffffffff", "zz"} {
+		for _, p := range []string{"/api/clients/" + id, "/api/clients/" + id + "/history"} {
+			w := e.do(httptest.NewRequest("GET", p, nil), c)
+			if w.Code != 404 {
+				t.Fatalf("%s: %d", p, w.Code)
+			}
+			if m := decode(t, w).(map[string]any); len(m) != 1 || m["error"] != "client not found" {
+				t.Fatalf("%s: %v", p, m)
+			}
+		}
+	}
+}
+
+func TestClientHistoryJSON(t *testing.T) {
+	e := newEnv(t)
+	e.tick()
+	e.tick()
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/api/clients/aabbcc000001/history", nil), c)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q %s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
+	}
+	m := decode(t, w).(map[string]any)
+	if got := strings.Join(keys(m), ","); got != "points,stale,step,updatedAt,window" {
+		t.Fatalf("keys %s", got)
+	}
+	if m["step"] != float64(7200) || m["window"] != float64(2592000) || m["stale"] != false {
+		t.Fatalf("%v", m)
+	}
+	if _, err := time.Parse(time.RFC3339, m["updatedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	pts := m["points"].([]any)
+	if len(pts) == 0 {
+		t.Fatal("no points")
+	}
+	last := pts[len(pts)-1].(map[string]any)
+	if got := strings.Join(keys(last), ","); got != "rx,t,tx" {
+		t.Fatalf("point keys %s", got)
+	}
+	if last["rx"].(float64) <= 0 || last["tx"].(float64) <= 0 {
+		t.Fatalf("last point %v", last)
 	}
 }
 
