@@ -8,8 +8,8 @@ import "time"
 // clock jump), and graph buckets outside each series' window. The MAC- and
 // interface-keyed maps are trimmed to their count caps. WAN outage history is
 // aged by ageWAN. It returns the number of removed items (days, ports, capped
-// keys, buckets, expired traffic interfaces) plus the number of changed WAN
-// tracks. While the router clock is not set (see clockPlausible) it does
+// keys, buckets, expired traffic interfaces, client traffic buckets and
+// expired client histories) plus the number of changed WAN tracks. While the router clock is not set (see clockPlausible) it does
 // nothing and returns 0. Clients and interfaces in the current snapshot are
 // never evicted by the caps.
 func (s *State) EnforceRetention(now time.Time) int {
@@ -56,6 +56,11 @@ func (s *State) EnforceRetention(now time.Time) int {
 		before := len(th.Ifaces)
 		th.expire(now)
 		n += before - len(th.Ifaces)
+	}
+	if ch := s.p.ClientHistory; ch != nil {
+		n += pruneCount(&ch.Polled, u-monthlyWindow)
+		n += ch.pruneMACs(u - monthlyWindow)
+		n += capClientHist(ch, maxClientHistMACs, isMAC)
 	}
 	n += ageWAN(s.p.WANStatus, now.AddDate(0, 0, -keepDays))
 	return n
