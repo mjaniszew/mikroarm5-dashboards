@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -128,6 +129,55 @@ func TestSeedTrafficPeaks(t *testing.T) {
 		}
 		if checked < 10 {
 			t.Errorf("%s: only %d monthly peaks checked", f.name, checked)
+		}
+	}
+}
+
+func TestSeedClients(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h := seedClients(now, 30, 5*time.Second)
+	if n := len(h.Polled); n > 360 || n < 350 {
+		t.Errorf("%d polled buckets; want 350..360", n)
+	}
+	// the same 3 h gap 4 days ago as the other seeds: one missing 2 h bucket
+	at := now.Add(-4 * 24 * time.Hour).Unix()
+	gaps := 0
+	for i := 1; i < len(h.Polled); i++ {
+		if d := h.Polled[i].T - h.Polled[i-1].T; d != 7200 {
+			gaps++
+			if d < 3*3600 || h.Polled[i-1].T > at || h.Polled[i].T < at-3*3600 {
+				t.Errorf("unexpected gap of %d s at %d", d, h.Polled[i-1].T)
+			}
+		}
+	}
+	if gaps != 1 {
+		t.Errorf("%d gaps; want 1", gaps)
+	}
+	if len(h.MACs) != len(seedClientsTbl) {
+		t.Errorf("%d MACs; want %d", len(h.MACs), len(seedClientsTbl))
+	}
+	for i := 1; i <= 8; i++ {
+		mac := fmt.Sprintf("02:00:00:00:00:%02X", i)
+		if len(h.MACs[mac]) == 0 {
+			t.Errorf("%s: no buckets", mac)
+		}
+	}
+	s := stats.NewState()
+	s.Import(stats.Persisted{Version: 1, ClientHistory: h})
+	for _, c := range seedClientsTbl {
+		v := s.ClientHistory(now, c.mac)
+		if len(v.Points) < 300 {
+			t.Fatalf("%s: %d view points", c.mac, len(v.Points))
+		}
+		peak := 0.0
+		for _, p := range v.Points {
+			if p.Rx > c.in*1.01 || p.Tx > c.out*1.01 {
+				t.Fatalf("%s: %+v above max %v/%v", c.mac, p, c.in, c.out)
+			}
+			peak = max(peak, p.Rx)
+		}
+		if peak <= 0 {
+			t.Errorf("%s: no download", c.mac)
 		}
 	}
 }
