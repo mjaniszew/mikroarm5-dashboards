@@ -164,3 +164,16 @@ type Client interface {
 	// Clock returns the router's current UTC offset as a fixed zone.
 	Clock(ctx context.Context) (*time.Location, error)
 }
+
+// LogEntry is one /log row (memory buffer), in router order: oldest first.
+// Time is the raw RouterOS timestamp, Topics the comma-split topics.
+type LogEntry struct {
+	ID, Time, Message string
+	Topics            []string
+}
+
+// LogReader reads the router's system log. It is separate from Client
+// because logs are fetched on demand by the web UI, not by the collector.
+type LogReader interface {
+	Logs(ctx context.Context) ([]LogEntry, error)
+}
