@@ -1,0 +1,135 @@
+package stats
+
+import (
+	"math"
+	"time"
+)
+
+// Per-client traffic history for the client stats page: 2 h buckets over 30
+// days, like the monthly Network graph. Polling time is kept once for all
+// clients (Polled); per MAC only buckets with traffic are stored, so idle
+// clients cost nothing. A polled bucket without an entry is 0 bps, a bucket
+// without polling time (app down) is a gap.
+
+// PolledPoint is the polling time of all clients in one 2 h bucket.
+type PolledPoint struct {
+	T  int64  `json:"t"`
+	Ms uint32 `json:"ms"`
+}
+
+// ClientPoint is one client's bytes in one 2 h bucket, from the client's
+// point of view (Rx = received by the client).
+type ClientPoint struct {
+	T  int64  `json:"t"`
+	Rx uint64 `json:"r"`
+	Tx uint64 `json:"x"`
+}
+
+func (p PolledPoint) start() int64 { return p.T }
+func (p ClientPoint) start() int64 { return p.T }
+
+// ClientHistory is the per-client history persisted in state.json.
+type ClientHistory struct {
+	Polled []PolledPoint            `json:"polled"`
+	MACs   map[string][]ClientPoint `json:"macs"`
+}
+
+// NewClientHistory returns an empty history.
+func NewClientHistory() *ClientHistory { return &ClientHistory{MACs: map[string][]ClientPoint{}} }
+
+// Add records one clients fetch: secs seconds of polling ending at now and
+// the bytes of each MAC in that time. Gaps of 0 or more than trafficMaxGap
+// seconds are skipped (like TrafficHistory.Add).
+func (h *ClientHistory) Add(now time.Time, perMAC map[string]Bytes, secs float64) {
+	if !(secs > 0) || secs > trafficMaxGap {
+		return
+	}
+	u, from := now.Unix(), now.Unix()-monthlyWindow
+	pts, t, same, ok := place(h.Polled, u, monthlyStep)
+	h.Polled = pts
+	if !ok {
+		return
+	}
+	ms := uint32(max(1, math.Round(secs*1000)))
+	if same {
+		h.Polled[len(h.Polled)-1].Ms += ms
+	} else { // new 2 h bucket: drop everything older than the window, idle MACs included
+		h.Polled = prune(append(h.Polled, PolledPoint{T: t, Ms: ms}), from)
+		h.pruneMACs(from)
+	}
+	for mac, b := range perMAC {
+		if b.Rx == 0 && b.Tx == 0 {
+			continue
+		}
+		cp, _, same, ok := place(h.MACs[mac], u, monthlyStep)
+		switch {
+		case !ok:
+		case same:
+			cp[len(cp)-1].Rx += b.Rx
+			cp[len(cp)-1].Tx += b.Tx
+		default:
+			cp = prune(append(cp, ClientPoint{T: t, Rx: b.Rx, Tx: b.Tx}), from)
+		}
+		h.MACs[mac] = cp
+	}
+}
+
+// pruneMACs drops buckets at or before from in every MAC, deletes MACs left
+// empty and returns the number of buckets plus MACs removed.
+func (h *ClientHistory) pruneMACs(from int64) int {
+	n := 0
+	for mac, p := range h.MACs {
+		n += pruneCount(&p, from)
+		if len(p) == 0 {
+			delete(h.MACs, mac)
+			n++
+			continue
+		}
+		h.MACs[mac] = p
+	}
+	return n
+}
+
+// expire deletes MACs with no bucket inside the window and returns how many.
+func (h *ClientHistory) expire(now time.Time) int {
+	from, n := now.Unix()-monthlyWindow, 0
+	for mac, p := range h.MACs {
+		if len(p) == 0 || p[len(p)-1].T <= from {
+			delete(h.MACs, mac)
+			n++
+		}
+	}
+	return n
+}
+
+// ClientPointView is a bucket as average bit rates for the API.
+type ClientPointView struct {
+	T  int64   `json:"t"`
+	Rx float64 `json:"rx"`
+	Tx float64 `json:"tx"`
+}
+
+// view returns mac's average rates in (now-window, now], one per polled
+// bucket from its first bucket with traffic on; never nil.
+func (h *ClientHistory) view(now time.Time, mac string) []ClientPointView {
+	out := []ClientPointView{}
+	pts := h.MACs[mac]
+	if len(pts) == 0 {
+		return out
+	}
+	to, from, i := now.Unix(), now.Unix()-monthlyWindow, 0
+	for _, p := range h.Polled {
+		if p.T <= from || p.T > to || p.Ms == 0 || p.T < pts[0].T {
+			continue
+		}
+		for i < len(pts) && pts[i].T < p.T {
+			i++
+		}
+		v := ClientPointView{T: p.T}
+		if i < len(pts) && pts[i].T == p.T {
+			v.Rx, v.Tx = rate(pts[i].Rx, p.Ms), rate(pts[i].Tx, p.Ms)
+		}
+		out = append(out, v)
+	}
+	return out
+}
