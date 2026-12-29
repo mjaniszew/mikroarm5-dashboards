@@ -436,3 +436,51 @@ func (s *State) Traffic(now time.Time) TrafficView {
 	v.Stale, v.UpdatedAt = s.snap.Stale, s.snap.UpdatedAt
 	return v
 }
+
+// ClientDetail is one device for the client stats page.
+type ClientDetail struct {
+	Client    *ClientView // current row; nil when not listed now
+	Stale     bool        // the last clients fetch failed
+	Error     string      // its error
+	UpdatedAt time.Time   // ClientsAt
+}
+
+// Client returns the device with upper-case MAC mac. Of several rows (moved
+// lease) the current one is returned. found is false when the device is
+// neither listed nor has stored history or 30-day totals.
+func (s *State) Client(mac string) (d ClientDetail, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d = ClientDetail{Stale: s.snap.ClientsError != "", Error: s.snap.ClientsError, UpdatedAt: s.snap.ClientsAt}
+	for _, v := range s.snap.Clients {
+		if v.MAC != mac || (d.Client != nil && v.Old) {
+			continue
+		}
+		c := v
+		c.IPv6 = copyStrings(v.IPv6)
+		d.Client = &c
+		if !v.Old {
+			break
+		}
+	}
+	_, daily := s.p.ClientDaily[mac]
+	return d, d.Client != nil || len(s.p.ClientHistory.MACs[mac]) > 0 || daily
+}
+
+// ClientHistoryView is one device's 2 h history for the API.
+type ClientHistoryView struct {
+	Step, Window int64
+	Points       []ClientPointView // never nil
+	Stale        bool              // the last clients fetch failed
+	UpdatedAt    time.Time         // ClientsAt
+}
+
+// ClientHistory returns the 2 h history of the device with upper-case MAC
+// mac inside the 30-day window ending at now.
+func (s *State) ClientHistory(now time.Time, mac string) ClientHistoryView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ClientHistoryView{Step: monthlyStep, Window: monthlyWindow,
+		Points: s.p.ClientHistory.view(now, mac),
+		Stale:  s.snap.ClientsError != "", UpdatedAt: s.snap.ClientsAt}
+}

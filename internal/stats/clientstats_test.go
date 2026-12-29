@@ -125,3 +125,59 @@ func TestClientHistoryExportImport(t *testing.T) {
 		t.Fatalf("round trip %+v", got)
 	}
 }
+
+func TestStateClient(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	st := NewState()
+	p := emptyPersisted()
+	p.ClientHistory = recentHistory(now, "HI:01")
+	p.ClientDaily["DY:01"] = map[string]Bytes{now.Format(dayFormat): {Rx: 1}}
+	st.Import(p)
+	st.snap.Clients = []ClientView{
+		{MAC: "MV:01", IP: "10.0.0.5", Old: true},
+		{MAC: "MV:01", IP: "10.0.1.5"},
+		{MAC: "AA:01", IP: "10.0.0.7"},
+	}
+	st.snap.ClientsAt, st.snap.ClientsError = now, "conn table down"
+
+	d, ok := st.Client("MV:01")
+	if !ok || d.Client == nil || d.Client.IP != "10.0.1.5" || d.Client.Old {
+		t.Fatalf("moved device %v %+v", ok, d.Client)
+	}
+	if !d.Stale || d.Error != "conn table down" || d.UpdatedAt != now {
+		t.Fatalf("detail %+v", d)
+	}
+	d.Client.IP = "changed" // a copy
+	if st.snap.Clients[1].IP != "10.0.1.5" {
+		t.Fatal("snapshot aliased")
+	}
+	if d, ok := st.Client("HI:01"); !ok || d.Client != nil {
+		t.Fatalf("history only %v %+v", ok, d)
+	}
+	if d, ok := st.Client("DY:01"); !ok || d.Client != nil {
+		t.Fatalf("30-day totals only %v %+v", ok, d)
+	}
+	if _, ok := st.Client("NO:01"); ok {
+		t.Fatal("unknown MAC found")
+	}
+}
+
+func TestStateClientHistory(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	st := NewState()
+	p := emptyPersisted()
+	p.ClientHistory = recentHistory(now, "A")
+	st.Import(p)
+	st.snap.ClientsAt, st.snap.ClientsError = now, "down"
+	v := st.ClientHistory(now, "A")
+	want := st.p.ClientHistory.view(now, "A")
+	if v.Step != 7200 || v.Window != 2592000 || !equalViews(v.Points, want) || len(want) != 1 {
+		t.Fatalf("view %+v want points %+v", v, want)
+	}
+	if !v.Stale || v.UpdatedAt != now {
+		t.Fatalf("stale/updated %+v", v)
+	}
+	if v := st.ClientHistory(now, "NONE"); v.Points == nil || len(v.Points) != 0 {
+		t.Fatalf("unknown MAC %+v", v)
+	}
+}
