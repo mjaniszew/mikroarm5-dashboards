@@ -1244,3 +1244,61 @@ func TestDashboardCountsDevicesOnce(t *testing.T) {
 		t.Fatalf("clients page rows %d", len(v.Wired))
 	}
 }
+
+func TestClientStatsPage(t *testing.T) {
+	e := newEnv(t)
+	if w := e.do(httptest.NewRequest("GET", "/client_stats/aabbcc000001", nil), nil); w.Code != 303 || w.Header().Get("Location") != "/login" {
+		t.Fatalf("unauthenticated: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	c := e.login(t)
+	w := e.do(httptest.NewRequest("GET", "/client_stats/AA:BB:CC:00:00:01", nil), c)
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("%d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	body := w.Body.String()
+	for _, want := range []string{`data-page="client_stats"`, `data-client-id="aabbcc000001"`,
+		`<a href="/clients" class="active" aria-current="page">`, `id="client-tile"`, `id="client-hist"`,
+		"Traffic (2 h average) · last 30 days", "Client details - MikroArm5", `href="/clients">← Clients</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("client stats page missing %q", want)
+		}
+	}
+	if n := strings.Count(body, `class="ico-router"`); n != 2 {
+		t.Errorf("clients icon count %d", n)
+	}
+	if strings.Contains(body, "style=") {
+		t.Error("inline style attribute is blocked by the CSP")
+	}
+}
+
+func TestClientStatsPageNotFound(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	for _, id := range []string{"zz", "ffffffffffff"} {
+		w := e.do(httptest.NewRequest("GET", "/client_stats/"+id, nil), c)
+		if w.Code != 404 {
+			t.Fatalf("%s: %d", id, w.Code)
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "Client not found") {
+			t.Errorf("%s: no not-found message", id)
+		}
+		for _, bad := range []string{"data-client-id", "client-tile", "client-hist"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s: page has %q", id, bad)
+			}
+		}
+	}
+}
+
+func TestClientsPageTip(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(t)
+	body := e.do(httptest.NewRequest("GET", "/clients", nil), c).Body.String()
+	if !strings.Contains(body, `<p class="tip">Click selected Client record to see more details</p>`) {
+		t.Error("clients page has no tip")
+	}
+	if strings.Contains(body, "data-client-id") {
+		t.Error("clients page must not carry a client id")
+	}
+}

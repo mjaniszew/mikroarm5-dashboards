@@ -32,7 +32,7 @@ type pages struct {
 
 func loadPages() *pages {
 	p := &pages{byName: map[string]*template.Template{}}
-	for _, n := range []string{"home", "network", "clients", "system", "settings"} {
+	for _, n := range []string{"home", "network", "clients", "client_stats", "system", "settings"} {
 		p.byName[n] = template.Must(template.ParseFS(tplFS, "templates/layout.html", "templates/"+n+".html"))
 	}
 	p.login = template.Must(template.ParseFS(tplFS, "templates/login.html"))
@@ -41,7 +41,9 @@ func loadPages() *pages {
 
 type pageData struct {
 	Title    string
-	Active   string
+	Active   string // highlighted menu item
+	Page     string // data-page for app.js; Active when empty
+	ClientID string // client_stats: the client's URL id; "" when not found
 	Identity string
 	HasWAN   bool
 	WAN      string
@@ -59,15 +61,38 @@ func (s *server) render(w http.ResponseWriter, status int, t *template.Template,
 	}
 }
 
+func (s *server) newPageData(active, title string) *pageData {
+	sn := s.st.Snapshot()
+	return &pageData{Title: title, Active: active, Identity: sn.Identity, HasWAN: sn.WAN != nil, PollMs: s.poll.Milliseconds()}
+}
+
 func (s *server) page(name, title string, fill func(*pageData)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sn := s.st.Snapshot()
-		d := &pageData{Title: title, Active: name, Identity: sn.Identity, HasWAN: sn.WAN != nil, PollMs: s.poll.Milliseconds()}
+		d := s.newPageData(name, title)
 		if fill != nil {
 			fill(d)
 		}
 		s.render(w, 200, s.pages.byName[name], "layout", d)
 	})
+}
+
+// clientStats serves /client_stats/{id}: one client's tile and traffic
+// graph, under the Clients menu item. An invalid or unknown id gives 404.
+func (s *server) clientStats(w http.ResponseWriter, r *http.Request) {
+	d := s.newPageData("clients", "Client details")
+	d.Page = "client_stats"
+	status := 200
+	if mac, ok := parseClientID(r.PathValue("id")); !ok {
+		status = http.StatusNotFound
+	} else if _, found := s.st.Client(mac); !found {
+		status = http.StatusNotFound
+	} else {
+		d.ClientID = clientID(mac)
+	}
+	if status != 200 {
+		d.Error = "Client not found"
+	}
+	s.render(w, status, s.pages.byName["client_stats"], "layout", d)
 }
 
 func (s *server) routePublic(mux *http.ServeMux) {
@@ -117,6 +142,7 @@ func (s *server) routePages(mux *http.ServeMux, protect func(http.Handler) http.
 	mux.Handle("GET /{$}", protect(s.page("home", "Dashboard", nil)))
 	mux.Handle("GET /network", protect(s.page("network", "Network", nil)))
 	mux.Handle("GET /clients", protect(s.page("clients", "Clients", nil)))
+	mux.Handle("GET /client_stats/{id}", protect(http.HandlerFunc(s.clientStats)))
 	mux.Handle("GET /system", protect(s.page("system", "System", nil)))
 	mux.Handle("GET /settings", protect(s.page("settings", "Settings", func(d *pageData) {
 		set := s.st.Settings()
