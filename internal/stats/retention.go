@@ -9,9 +9,10 @@ import "time"
 // interface-keyed maps are trimmed to their count caps. WAN outage history is
 // aged by ageWAN. It returns the number of removed items (days, ports, capped
 // keys, buckets, expired traffic interfaces, client traffic buckets and
-// expired client histories) plus the number of changed WAN tracks. While the router clock is not set (see clockPlausible) it does
-// nothing and returns 0. Clients and interfaces in the current snapshot are
-// never evicted by the caps.
+// expired client histories) plus the number of changed WAN tracks. While the
+// router clock is not set (see clockPlausible) it does nothing and returns 0.
+// Clients and interfaces in the current snapshot are never evicted by the
+// caps.
 func (s *State) EnforceRetention(now time.Time) int {
 	if !clockPlausible(now) {
 		return 0

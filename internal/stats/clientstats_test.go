@@ -2,6 +2,7 @@ package stats
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -77,29 +78,30 @@ func TestClientHistoryForgottenWhenHidden(t *testing.T) {
 	}
 }
 
+// The current client AA:01 has the older history (no traffic now) and still
+// survives the cap; OLD:01 (not on the router, seen 1 h ago so not hidden)
+// has the newer bucket and is evicted.
 func TestClientHistoryCapKeepsCurrent(t *testing.T) {
-	old := maxClientHistMACs
-	t.Cleanup(func() { maxClientHistMACs = old })
 	for _, tc := range []struct {
 		cap  int
 		want []string
 	}{{1, []string{"AA:01"}}, {2, []string{"AA:01", "OLD:01"}}} {
-		maxClientHistMACs = tc.cap
+		lowerCap(t, &maxClientHistMACs, tc.cap)
 		e := newEnv(t, eth(0, 0))
-		// OLD:01 is not on the router but seen 1 h ago, so it is not hidden
+		h := recentHistory(e.now, "OLD:01")
+		older := e.now.Add(-48 * time.Hour).Unix()
+		older -= older % monthlyStep
+		h.MACs["AA:01"] = []ClientPoint{{T: older, Rx: 1, Tx: 1}}
 		e.st.Import(Persisted{ClientLastSeen: map[string]int64{"OLD:01": e.now.Add(-time.Hour).Unix()},
-			ClientHistory: recentHistory(e.now, "OLD:01")})
+			ClientHistory: h})
 		e.c.setClients(clientA(0, 0), nil)
 		e.tick(t, 0)
-		e.c.setClients(clientA(500, 1000), nil)
 		e.tick(t, 5*time.Second)
 		var got []string
 		for mac := range e.st.Export().ClientHistory.MACs {
 			got = append(got, mac)
 		}
-		if len(got) == 2 && got[0] > got[1] {
-			got[0], got[1] = got[1], got[0]
-		}
+		slices.Sort(got)
 		if !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("cap %d: MACs %v want %v", tc.cap, got, tc.want)
 		}
@@ -170,8 +172,9 @@ func TestStateClientHistory(t *testing.T) {
 	st.Import(p)
 	st.snap.ClientsAt, st.snap.ClientsError = now, "down"
 	v := st.ClientHistory(now, "A")
-	want := st.p.ClientHistory.view(now, "A")
-	if v.Step != 7200 || v.Window != 2592000 || !equalViews(v.Points, want) || len(want) != 1 {
+	// 1 B in 5 s = 1.6 bps, in the bucket 2 h before now
+	want := []ClientPointView{{T: now.Unix() - 7200, Rx: 1.6, Tx: 1.6}}
+	if v.Step != 7200 || v.Window != 2592000 || !equalViews(v.Points, want) {
 		t.Fatalf("view %+v want points %+v", v, want)
 	}
 	if !v.Stale || v.UpdatedAt != now {

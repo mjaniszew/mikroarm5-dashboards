@@ -46,6 +46,9 @@ func (h *ClientHistory) Add(now time.Time, perMAC map[string]Bytes, secs float64
 	}
 	u, from := now.Unix(), now.Unix()-monthlyWindow
 	pts, t, same, ok := place(h.Polled, u, monthlyStep)
+	if len(pts) < len(h.Polled) { // clock set back: drop the "future" of every MAC
+		h.dropFrom(t)
+	}
 	h.Polled = pts
 	if !ok {
 		return
@@ -90,16 +93,20 @@ func (h *ClientHistory) pruneMACs(from int64) int {
 	return n
 }
 
-// expire deletes MACs with no bucket inside the window and returns how many.
-func (h *ClientHistory) expire(now time.Time) int {
-	from, n := now.Unix()-monthlyWindow, 0
+// dropFrom drops buckets starting at or after t in every MAC and deletes
+// MACs left empty.
+func (h *ClientHistory) dropFrom(t int64) {
 	for mac, p := range h.MACs {
-		if len(p) == 0 || p[len(p)-1].T <= from {
-			delete(h.MACs, mac)
-			n++
+		i := len(p)
+		for i > 0 && p[i-1].T >= t {
+			i--
 		}
+		if i == 0 {
+			delete(h.MACs, mac)
+			continue
+		}
+		h.MACs[mac] = p[:i]
 	}
-	return n
 }
 
 // ClientPointView is a bucket as average bit rates for the API.
@@ -113,11 +120,14 @@ type ClientPointView struct {
 // bucket from its first bucket with traffic on; never nil.
 func (h *ClientHistory) view(now time.Time, mac string) []ClientPointView {
 	out := []ClientPointView{}
+	to, from, i := now.Unix(), now.Unix()-monthlyWindow, 0
 	pts := h.MACs[mac]
+	for len(pts) > 0 && pts[0].T <= from { // the graph starts at traffic inside the window
+		pts = pts[1:]
+	}
 	if len(pts) == 0 {
 		return out
 	}
-	to, from, i := now.Unix(), now.Unix()-monthlyWindow, 0
 	for _, p := range h.Polled {
 		if p.T <= from || p.T > to || p.Ms == 0 || p.T < pts[0].T {
 			continue

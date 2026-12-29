@@ -64,7 +64,8 @@ type Persisted struct {
 	TrafficHistory *TrafficHistory `json:"trafficHistory,omitempty"`
 
 	// ClientHistory is the per-client 2 h traffic history of the client
-	// stats page.
+	// stats page. Never nil after NewState or Import (applyClients relies
+	// on it).
 	ClientHistory *ClientHistory `json:"clientHistory,omitempty"`
 
 	// WANStatus is the online/offline history per configured WAN interface.

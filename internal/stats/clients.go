@@ -413,11 +413,12 @@ func dropHidden(rows []clientRow, lastSeen []time.Time, t clientTables, now time
 }
 
 // forgetHidden deletes the 30-day traffic, remembered port and traffic
-// history of every hidden client (see isHidden; last activity from clientLastSeen), listed or
-// not: they are used only by the Clients page. Must run after this poll's
-// last seen times are stored. The last seen time itself is kept (pruned
-// after 30 days) so a leftover ARP entry does not list a gone client again
-// as never seen. Returns how many MACs had data deleted.
+// history of every hidden client (see isHidden; last activity from
+// clientLastSeen), listed or not: they are used only by the Clients page.
+// Must run after this poll's last seen times are stored. The last seen time
+// itself is kept (pruned after 30 days) so a leftover ARP entry does not
+// list a gone client again as never seen. Returns how many MACs had data
+// deleted.
 func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 	n := 0
 	forget := func(mac string) {
@@ -428,7 +429,9 @@ func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 		if isHidden(mac, last, t, now) {
 			delete(p.ClientDaily, mac)
 			delete(p.ClientPorts, mac)
-			delete(p.ClientHistory.MACs, mac)
+			if p.ClientHistory != nil {
+				delete(p.ClientHistory.MACs, mac)
+			}
 			n++
 		}
 	}
@@ -438,8 +441,10 @@ func forgetHidden(p *Persisted, t clientTables, now time.Time) int {
 	for mac := range p.ClientPorts {
 		forget(mac)
 	}
-	for mac := range p.ClientHistory.MACs {
-		forget(mac)
+	if p.ClientHistory != nil {
+		for mac := range p.ClientHistory.MACs {
+			forget(mac)
+		}
 	}
 	return n
 }
@@ -697,9 +702,8 @@ func (c *Collector) applyClients(now time.Time, cutoff, latest string, cd router
 		}
 	}
 	ch := st.p.ClientHistory
-	if record {
-		ch.Add(now, perMAC, elapsed) // baseline: elapsed 0, nothing recorded
-		ch.expire(now)
+	if record { // baseline: elapsed 0, nothing recorded
+		ch.Add(now, perMAC, elapsed)
 	}
 	pruneDaily(st.p.ClientDaily, cutoff, latest)
 	// the caps never evict current clients (rows) or current bridge hosts

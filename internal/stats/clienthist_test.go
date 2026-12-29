@@ -138,9 +138,7 @@ func TestClientHistorySanitize(t *testing.T) {
 }
 
 func TestCapClientHistory(t *testing.T) {
-	old := maxClientHistMACs
-	t.Cleanup(func() { maxClientHistMACs = old })
-	maxClientHistMACs = 2
+	lowerCap(t, &maxClientHistMACs, 2)
 	b := chT0.Unix()
 	h := &ClientHistory{MACs: map[string][]ClientPoint{
 		"A": {{T: b, Rx: 1}},
@@ -150,5 +148,38 @@ func TestCapClientHistory(t *testing.T) {
 	n := capClientHist(h, maxClientHistMACs, func(mac string) bool { return mac == "A" })
 	if n != 1 || len(h.MACs) != 2 || h.MACs["A"] == nil || h.MACs["C"] == nil {
 		t.Fatalf("evicted %d, left %v", n, h.MACs)
+	}
+}
+
+// A clock set back by more than 2 buckets drops the "future" polled buckets
+// and the MACs' buckets from then on, idle MACs included.
+func TestClientHistoryClockBack(t *testing.T) {
+	h := NewClientHistory()
+	h.Add(chT0.Add(5*time.Second), map[string]Bytes{"A": {Rx: 1}, "B": {Rx: 1}}, 5)
+	h.Add(chT0.Add(2*time.Hour+5*time.Second), map[string]Bytes{"A": {Rx: 1}}, 5)
+	back := chT0.Add(-10 * time.Hour)
+	h.Add(back, map[string]Bytes{"C": {Rx: 1}}, 5)
+	if len(h.Polled) != 1 || h.Polled[0].T != back.Unix() {
+		t.Fatalf("polled %+v", h.Polled)
+	}
+	if len(h.MACs) != 1 || len(h.MACs["C"]) != 1 {
+		t.Fatalf("MACs %+v", h.MACs)
+	}
+}
+
+// the graph starts at the first traffic inside the window, not at an older
+// bucket still stored
+func TestClientHistoryViewIgnoresBucketsOutsideWindow(t *testing.T) {
+	b := chT0.Unix()
+	h := &ClientHistory{
+		Polled: []PolledPoint{{T: b, Ms: 5000}, {T: b + 7200, Ms: 5000}, {T: b + 14400, Ms: 5000}},
+		MACs:   map[string][]ClientPoint{"A": {{T: b, Rx: 1}, {T: b + 14400, Rx: 1}}, "B": {{T: b, Rx: 1}}},
+	}
+	now := chT0.Add(30*24*time.Hour + time.Hour) // window starts after b
+	if v := h.view(now, "A"); len(v) != 1 || v[0].T != b+14400 {
+		t.Fatalf("A view %+v", v)
+	}
+	if v := h.view(now, "B"); v == nil || len(v) != 0 {
+		t.Fatalf("B view %+v", v)
 	}
 }
