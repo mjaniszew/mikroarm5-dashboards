@@ -919,7 +919,7 @@ func TestLogout(t *testing.T) {
 
 func TestStatic(t *testing.T) {
 	e := newEnv(t)
-	for p, ct := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript"} {
+	for p, ct := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript", "/static/logs.js": "javascript", "/static/logs.css": "text/css"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), ct) {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Content-Type"))
@@ -998,7 +998,7 @@ func ptr(s string) *string { return &s }
 // TestStaticAssetBudget guards the embedded asset sizes (hEX S has little RAM/flash).
 func TestStaticAssetBudget(t *testing.T) {
 	e := newEnv(t)
-	for p, max := range map[string]int{"/static/app.js": 30720, "/static/app.css": 17408} {
+	for p, max := range map[string]int{"/static/app.js": 30720, "/static/app.css": 17408, "/static/logs.js": 4096, "/static/logs.css": 2048} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", p, w.Code)

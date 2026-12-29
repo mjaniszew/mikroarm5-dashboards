@@ -164,6 +164,7 @@ func TestLogsPage(t *testing.T) {
 		`id="logs-search"`, `type="search"`, `maxlength="200"`,
 		`<th>Time</th><th>Topics</th><th>Message</th>`, `id="logs-wrap"`, `id="logs-body"`, `id="logs-empty"`,
 		`id="logs-banner"`, `id="logs-count"`, `<script src="/static/logs.js"></script>`,
+		`<link rel="stylesheet" href="/static/logs.css">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("logs page missing %q", want)
@@ -199,8 +200,38 @@ func TestLogsMenuOnEveryPage(t *testing.T) {
 		if !(strings.Index(body, `href="/system"`) < strings.Index(body, item) && strings.Index(body, item) < strings.Index(body, `href="/settings"`)) {
 			t.Errorf("%s: logs menu item not between System and Settings", p)
 		}
-		if p != "/logs" && strings.Contains(body, "/static/logs.js") {
-			t.Errorf("%s: logs.js loaded outside the logs page", p)
+		if p != "/logs" && (strings.Contains(body, "/static/logs.js") || strings.Contains(body, "/static/logs.css")) {
+			t.Errorf("%s: logs assets loaded outside the logs page", p)
 		}
+	}
+}
+
+func TestLogsJS(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(httptest.NewRequest("GET", "/static/logs.js", nil), nil)
+	if w.Code != 200 {
+		t.Fatalf("logs.js: %d", w.Code)
+	}
+	js := w.Body.String()
+	for _, want := range []string{"M5_FEEDS", "/api/logs?q=", "logs-search", "scrollHeight", "data-id", "textContent", "No matching logs"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("logs.js missing %q", want)
+		}
+	}
+	if strings.Contains(js, "innerHTML") {
+		t.Error("logs.js must not use innerHTML: log messages are untrusted")
+	}
+	app := e.do(httptest.NewRequest("GET", "/static/app.js", nil), nil).Body.String()
+	if !strings.Contains(app, "window.M5_FEEDS") || !strings.Contains(app, "typeof f[0] === 'function'") {
+		t.Error("app.js does not pick up page feeds with dynamic URLs")
+	}
+	css := e.do(httptest.NewRequest("GET", "/static/logs.css", nil), nil).Body.String()
+	for _, want := range []string{`body[data-page="logs"]`, ".logs-wrap", "position: sticky"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("logs.css missing %q", want)
+		}
+	}
+	if app := e.do(httptest.NewRequest("GET", "/static/app.css", nil), nil).Body.String(); !strings.Contains(app, ".ico-text") {
+		t.Error("app.css missing the menu icon text style")
 	}
 }

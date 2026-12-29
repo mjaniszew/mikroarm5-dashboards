@@ -198,6 +198,9 @@ input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,189,248,.
 .client-tile .rx { color: var(--cyan); } .client-tile .tx { color: var(--green); }
 .client-tile .ipcell { flex-wrap: wrap; }
 
+/* Logs menu icon: the "log" label */
+.ico-text { font: 700 6.5px var(--mono); fill: currentColor; stroke: none; }
+
 /* Responsive */
 @media (max-width: 900px) {
   .row { flex-direction: column; }

@@ -13,6 +13,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} - MikroArm5 Dashboards</title>
 <link rel="stylesheet" href="/static/app.css">
+{{if eq .Active "logs"}}<link rel="stylesheet" href="/static/logs.css">
+{{end}}
 </head>
 <body data-page="{{or .Page .Active}}"{{if .ClientID}} data-client-id="{{.ClientID}}"{{end}} data-poll-ms="{{.PollMs}}">
 <div class="app">
