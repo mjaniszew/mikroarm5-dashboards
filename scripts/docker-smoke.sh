@@ -187,6 +187,69 @@ sys.exit(0 if n.get("wired")==devs(c["wired"]) and n.get("wireless")==devs(c["wi
 PY2
 pass "dashboard clients counts match /api/clients devices (unique MACs)"
 
+echo "== client stats"
+read -r CID CMAC < <(python3 - "$TMP/clients.json" <<'PYS'
+import json,sys
+c=[x for x in json.load(open(sys.argv[1]))["wired"] if x.get("rxBps",0)>0][0]
+print(c.get("id"),c["mac"])
+PYS
+) || fail "no wired client with rxBps>0"
+[ "$CID" = "$(echo "$CMAC" | tr -d : | tr 'A-F' 'a-f')" ] || fail "client id $CID does not match mac $CMAC"
+pass "client id $CID = mac $CMAC without ':' in lower case"
+code=$(curl -s -o "$TMP/client.json" -w '%{http_code}' -b "$JAR" "$BASE/api/clients/$CID")
+[ "$code" = 200 ] || fail "GET /api/clients/$CID $code"
+python3 -m json.tool < "$TMP/client.json" > "$PROOF/client-stats.json"
+python3 - "$TMP/client.json" "$CID" "$CMAC" <<'PYS' || { cat "$PROOF/client-stats.json"; fail "client stats checks"; }
+import json,sys
+d=json.load(open(sys.argv[1])); c=d.get("client") or {}
+print("client:",d.get("id"),d.get("mac"),c.get("name"),c.get("ip"),"rxBps",c.get("rxBps"),"stale",d.get("stale"))
+sys.exit(0 if d.get("id")==sys.argv[2] and d.get("mac")==sys.argv[3] and c.get("mac")==sys.argv[3] and d.get("stale") is False else 1)
+PYS
+pass "GET /api/clients/$CID 200, client.mac=$CMAC, stale=false"
+sleep 5 # at least 2 more polls (POLL_INTERVAL=2s)
+code=$(curl -s -o "$TMP/client-hist.json" -w '%{http_code}' -b "$JAR" "$BASE/api/clients/$CID/history")
+[ "$code" = 200 ] || fail "GET /api/clients/$CID/history $code"
+python3 -m json.tool < "$TMP/client-hist.json" > "$PROOF/client-history.json"
+python3 - "$TMP/client-hist.json" <<'PYS' || { cat "$PROOF/client-history.json"; fail "client history checks"; }
+import json,sys
+d=json.load(open(sys.argv[1])); pts=d.get("points") or []
+print("history: step",d.get("step"),"window",d.get("window"),"points",pts)
+sys.exit(0 if d.get("step")==7200 and d.get("window")==2592000 and any(p["rx"]>0 for p in pts) else 1)
+PYS
+pass "GET /api/clients/$CID/history 200, step=7200, window=2592000, a point with rx>0"
+for u in /api/clients/ffffffffffff /api/clients/zz /api/clients/ffffffffffff/history /api/clients/zz/history; do
+  code=$(curl -s -o "$TMP/c404.json" -w '%{http_code}' -b "$JAR" "$BASE$u")
+  [ "$code" = 404 ] && grep -q '"client not found"' "$TMP/c404.json" || fail "GET $u $code $(cat "$TMP/c404.json")"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE$u")
+  [ "$code" = 401 ] || fail "GET $u without cookie $code"
+done
+for u in "/api/clients/$CID" "/api/clients/$CID/history"; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE$u")
+  [ "$code" = 401 ] || fail "GET $u without cookie $code"
+done
+pass "unknown/invalid client id 404 {\"error\":\"client not found\"}; client APIs 401 without cookie"
+code=$(curl -s -o "$TMP/client_stats.html" -w '%{http_code}' -b "$JAR" "$BASE/client_stats/$CID")
+[ "$code" = 200 ] && grep -q 'id="client-hist"' "$TMP/client_stats.html" || fail "/client_stats/$CID $code without client-hist"
+code=$(curl -s -o "$TMP/client_stats404.html" -w '%{http_code}' -b "$JAR" "$BASE/client_stats/ffffffffffff")
+[ "$code" = 404 ] && grep -q 'Client not found' "$TMP/client_stats404.html" || fail "/client_stats/ffffffffffff $code"
+grep -q 'Click selected Client record to see more details' "$TMP/clients.html" || fail "clients page has no tip"
+pass "/client_stats/$CID 200 with client-hist, unknown id 404 Client not found; clients page tip"
+for i in $(seq 1 60); do
+  python3 - "$TMP/state.json" "$CMAC" >/dev/null 2>&1 <<'PYS' && break
+import json,sys
+h=json.load(open(sys.argv[1])).get("clientHistory") or {}
+sys.exit(0 if h.get("polled") and h.get("macs",{}).get(sys.argv[2]) else 1)
+PYS
+  sleep 1
+done
+python3 - "$TMP/state.json" "$CMAC" <<'PYS' || fail "state.json has no clientHistory for $CMAC"
+import json,sys
+h=json.load(open(sys.argv[1])).get("clientHistory") or {}
+print("state.json clientHistory: polled",h.get("polled"),"MACs",sorted(h.get("macs") or {}),sys.argv[2],(h.get("macs") or {}).get(sys.argv[2]))
+sys.exit(0 if h.get("polled") and (h.get("macs") or {}).get(sys.argv[2]) else 1)
+PYS
+pass "state.json contains clientHistory.polled and clientHistory.macs[$CMAC]"
+
 echo "== system history"
 curl -sf -b "$JAR" "$BASE/api/system/history" > "$TMP/hist.json" || fail "system history request"
 python3 -m json.tool < "$TMP/hist.json" > "$PROOF/system-history.json"
@@ -318,6 +381,15 @@ st={"version":1,"settings":{"wanInterfaces":["wan_eth1"],"wirelessInterfaces":["
   "monthly":{"step":7200,"window":2592000,"points":[tp(al(now-36*86400,7200)),tp(al(now-35*86400,7200))]}}}},
  "wanStatus":{"wan_eth1":{"online":True,"since":iso(now-39*86400),"lastDown":iso(now-40*86400),
   "lastUp":iso(now-40*86400),"outages":7,"linkDowns":ld}}}
+# client history: day -45 and day -1 buckets. Loading drops a bucket more than
+# 30 days older than the newest one of its series (polled and ...:01 at -45);
+# a MAC with only a -45 bucket survives the load and is deleted by the
+# startup retention check: ...:99 (unknown to the router) and ...:0B (static
+# ARP on the router, so never deleted as a hidden client)
+o,f=al(now-45*86400,7200),al(now-86400,7200)
+cp=lambda t:{"t":t,"r":1000,"x":500}
+st["clientHistory"]={"polled":[{"t":o,"ms":7200000},{"t":f,"ms":7200000}],
+ "macs":{"02:00:00:00:00:99":[cp(o)],"02:00:00:00:00:0B":[cp(o)],"02:00:00:00:00:01":[cp(o),cp(f)]}}
 json.dump(st,open(p,"w"))
 old=time.time()-40*86400
 open(os.path.join(d,"state.json.corrupt-1"),"w").write("{broken")
@@ -325,6 +397,7 @@ os.utime(os.path.join(d,"state.json.corrupt-1"),(old,old))
 print("seeded: daily days",{k:sorted(v) for k,v in st["daily"].items()})
 print("seeded: clientDaily MACs",len(cd),"(3000 within 30 days + 1 at day -45), clientPorts",len(st["clientPorts"]))
 print("seeded: resource monthly t",[x["t"] for x in st["resourceHistory"]["monthly"]["points"]],"now",now)
+print("seeded: clientHistory polled t",[x["t"] for x in st["clientHistory"]["polled"]],"macs",{k:[x["t"] for x in v] for k,v in st["clientHistory"]["macs"].items()})
 print("seeded: trafficHistory ifaces",list(st["trafficHistory"]["ifaces"]),"wan_eth1",st["wanStatus"]["wan_eth1"])
 print("seeded: state.json",os.path.getsize(p),"bytes; state.json.corrupt-1 mtime",iso(int(old)))
 PYR
@@ -363,11 +436,22 @@ w=(s.get("wanStatus") or {}).get("wan_eth1") or {}
 if w.get("outages")!=0: bad.append("wan_eth1 outages=%s"%w.get("outages"))
 if len(s.get("clientDaily") or {})>2048: bad.append("clientDaily has %d MACs"%len(s["clientDaily"]))
 if os.path.exists(os.path.join(d,"state.json.corrupt-1")): bad.append("state.json.corrupt-1 still present")
+ch=s.get("clientHistory") or {}; cm=ch.get("macs") or {}
+o=[p["t"] for p in ch.get("polled") or [] if p["t"]<lim]
+if o: bad.append("clientHistory old polled %s"%o)
+o=[(k,p["t"]) for k,v in cm.items() for p in v if p["t"]<lim]
+if o: bad.append("clientHistory old buckets %s"%o[:3])
+for m in ("02:00:00:00:00:99","02:00:00:00:00:0B"):
+    if m in cm: bad.append("clientHistory still has %s"%m)
+fresh=lambda v:any(lim<p["t"]<now-12*3600 for p in v or [])  # the seeded day -1 bucket
+if not fresh(ch.get("polled")): bad.append("clientHistory fresh polled bucket lost")
+if not fresh(cm.get("02:00:00:00:00:01")): bad.append("clientHistory fresh bucket of 02:00:00:00:00:01 lost")
 if final or not bad:
     print("state.json: daily",{k:sorted(v) for k,v in (s.get("daily") or {}).items()})
     print("state.json: clientDaily MACs",len(s.get("clientDaily") or {}),"(cap 2048), clientPorts",len(s.get("clientPorts") or {}))
     print("state.json: resource monthly t",[p["t"] for p in rh.get("monthly",{}).get("points") or []],"cutoff t",int(lim))
     print("state.json: trafficHistory ifaces",sorted(th),"wan_eth1",w)
+    print("state.json: clientHistory polled t",[p["t"] for p in ch.get("polled") or []],"macs",{k:[p["t"] for p in v][:3] for k,v in sorted(cm.items())})
     print("data dir:",sorted(os.listdir(d)))
 for b in bad: print("BAD:",b)
 sys.exit(1 if bad else 0)
@@ -384,7 +468,7 @@ PYC
   [ -n "$ok" ] || { docker logs "$APP" 2>&1 | tail -20; fail "old data not deleted within 60s"; }
   echo "deleted ${elapsed}s after container start"
   [ "$elapsed" -le 60 ] || fail "deletion took ${elapsed}s"
-  pass "startup retention check: old days, points, old_if, WAN outages and corrupt-1 gone; clientDaily <= 2048 (${elapsed}s)"
+  pass "startup retention check: old days, points, old_if, WAN outages, -45 d client history (MACs ...:99, ...:0B) and corrupt-1 gone, fresh client history kept; clientDaily <= 2048 (${elapsed}s)"
   echo "memory after startup check: $(mem)"
 
   echo "-- periodic check: leftovers dropped while running"
