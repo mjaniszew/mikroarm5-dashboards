@@ -195,6 +195,8 @@ type Router struct {
 	routes   []route
 	dhcp     []dhcpClient
 	nowFn    func() time.Time // nil means time.Now
+	logs     []logLine
+	nextLog  int
 }
 
 // SetNow sets the clock used for link events and /system/clock; nil
@@ -216,7 +218,7 @@ func (r *Router) now() time.Time {
 // New returns a Router with data resembling a real hEX S.
 func New() *Router {
 	t := 53.0
-	return &Router{
+	r := &Router{
 		User: "admin", Password: "admin",
 		res: Resource{
 			CPULoad: 3, CPUCount: 2,
@@ -257,6 +259,8 @@ func New() *Router {
 		},
 		dhcp: []dhcpClient{{"wan_eth1", "bound"}, {"lte1", "searching..."}},
 	}
+	r.seedLog()
+	return r
 }
 
 // SetGraphing replaces the /tool/graphing/interface rules.
@@ -364,7 +368,7 @@ func (r *Router) FailNext(status int) {
 // Advance grows counters of running interfaces and connections by plausible
 // random amounts and nudges CPU load, temperature, free memory and free disk.
 // A connection with no bytes yet is replaced by a new one (new .id), as if it
-// had closed.
+// had closed. One log line is appended, as if something happened.
 func (r *Router) Advance() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -383,6 +387,7 @@ func (r *Router) Advance() {
 		r.conns[i].orig += 1 + uint64(rand.IntN(50_000))
 		r.conns[i].repl += 1 + uint64(rand.IntN(400_000))
 	}
+	r.appendLog(r.now())
 	r.res.CPULoad = rand.IntN(40)
 	r.res.FreeMem = walk(r.res.FreeMem, r.res.TotalMem, 4<<20, 0.30, 0.90)
 	r.res.FreeHDD = walk(r.res.FreeHDD, r.res.TotalHDD, 64<<10, 0.50, 0.95)
@@ -494,6 +499,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				"disabled": strconv.FormatBool(g.Disabled), "allow-address": "0.0.0.0/0", "store-on-disk": "false"})
 		}
 		body = list
+	case "/rest/log":
+		body = r.logBody()
 	case "/rest/system/identity":
 		body = map[string]string{"name": r.identity}
 	case "/rest/ip/dhcp-server/lease":
