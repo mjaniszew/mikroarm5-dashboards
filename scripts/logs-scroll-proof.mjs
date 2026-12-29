@@ -6,7 +6,7 @@
 //
 // Usage: M5_USER=.. M5_PASS=.. node scripts/logs-scroll-proof.mjs \
 //          --url http://127.0.0.1:18099 [--search 12.0.0.1] [--shots dir] [--prefix logs] \
-//          [--width 1440 --height 900] [--skip-scroll]
+//          [--width 1440 --height 900] [--skip-scroll] [--redact name=alias,...]
 // Exit status is non-zero when a check fails.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -71,9 +71,22 @@ async function go(url) {
   await send('Page.navigate', { url });
   await waitFor('document.readyState === "complete"');
 }
+// --redact: before a screenshot, replace the names given as "from=to,..."
+// (case-insensitive, also inside words such as host names) and every MAC
+// address in the shown cells (real-router proofs)
+const redact = typeof args.redact === 'string' ? args.redact.split(',').map((p) => p.split('=')) : null;
+async function scrub() {
+  if (!redact) { return; }
+  await js(`(() => { const rules = ${JSON.stringify(redact)};
+    for (const td of document.querySelectorAll('#logs-body td')) { let t = td.textContent;
+      for (const [a, b] of rules) { t = t.split(a).join(b).replace(new RegExp(a, 'gi'), b); }
+      td.textContent = t.replace(/([0-9A-F]{2}:){5}[0-9A-F]{2}/gi, '02:00:00:00:00:00'); }
+    return true; })()`);
+}
 async function shot(name) {
   if (!args.shots) { return; }
   mkdirSync(args.shots, { recursive: true });
+  await scrub();
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(args.shots, name), Buffer.from(r.data, 'base64'));
   log(`screenshot: ${join(args.shots, name)}`);
@@ -104,6 +117,7 @@ try {
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
   log(`== logs page proof: ${base}, viewport ${width}x${height}, ${new Date().toISOString()}`);
+  if (redact) { log(`screenshots redacted: user names (${redact.map((r) => r[1]).join(', ')}) and MAC addresses replaced in the shown cells`); }
 
   await go(`${base}/login`);
   await js(`(() => { document.querySelector('[name=username]').value = ${JSON.stringify(process.env.M5_USER || 'admin')};
@@ -132,6 +146,12 @@ try {
   check(page.head[0] >= page.topbar && page.head[1] <= page.inner && page.search[0] >= 0 && page.search[1] <= page.inner, 'table header and search box visible');
   check(page.wrapBottom >= page.inner - 40, 'table fills the available height');
   await shot(`${prefix}.png`);
+  if (args.shots && width >= 600) { // the menu with the Logs icon, enlarged
+    const m = await js(`(() => { const r = document.querySelector('.menu').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+    const r = await send('Page.captureScreenshot', { format: 'png', clip: { ...m, scale: 3 } });
+    writeFileSync(join(args.shots, `${prefix}-menu.png`), Buffer.from(r.data, 'base64'));
+    log(`screenshot: ${join(args.shots, `${prefix}-menu.png`)}`);
+  }
 
   if (!args['skip-scroll']) {
     let last = await js(lastID);
