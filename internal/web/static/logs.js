@@ -12,7 +12,7 @@
     var tr = document.createElement('tr');
     tr.setAttribute('data-id', l.id);
     if (l.level) { tr.className = 'lv-' + l.level; }
-    [[l.time, 't'], [l.topics, 'tp'], [l.message, 'msg']].forEach(function (c) {
+    [[l.time, 'lg-t'], [l.topics, 'lg-tp'], [l.message, 'lg-msg']].forEach(function (c) {
       var td = document.createElement('td');
       td.className = c[1];
       td.textContent = c[0];
