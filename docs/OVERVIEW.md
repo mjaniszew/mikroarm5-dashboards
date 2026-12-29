@@ -33,23 +33,30 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - a client that has no active (bound) DHCP lease and no static IP set on the router (static lease or static ARP entry) and has never been seen active (no Last seen) is not listed either, and such clients' data is deleted, also when they are only in the app's data; a quiet static-IP device therefore appears once it shows activity
   - a static IP set on the router (static lease or static ARP entry) keeps a client listed regardless of activity
   - an empty list shows "No Wired Clients" / "No Wireless Clients"
-5. System page:
+  - a tip at the top of the page says "Click selected Client record to see more details"; clicking a client (or pressing Enter on it) opens its page `client_stats/:id`, where the id is the client's MAC address as 12 lower-case hex digits (e.g. `client_stats/020000000001`); on desktop the mouse pointer turns into a hand over a client record, on touch screens nothing changes
+5. Client stats page (`client_stats/:id`, under the Clients menu item):
+  - tile with the same data as the client's record in the Clients tables: Client Details (name, MAC address), IP (v4, v6), Status, Interface, VLAN, Wi-Fi (wireless clients), In Speed, Out Speed, Data Received (30 days) and Data Sent (30 days), refreshed like the Clients page
+  - graph "Traffic (2 h average) · last 30 days" with Data Received and Data Sent lines (from the client's point of view): the average speed in each 2 h period; a period in which the app was running but the client had no traffic shows 0, a period in which the app was not running is a gap, and the graph starts at the client's first traffic in the last 30 days
+  - the history is per device (MAC address): a device listed once per lease (moved to another VLAN) has one page and one graph, its tile shows the current lease
+  - a client that is not on the router right now but still has stored data shows its MAC address with "Not connected now" and its graph; an unknown id shows "Client not found"
+  - the data is sampled by the app on every poll from the same connection tracking data as the 30-day totals, kept for max 30 days and saved to the data volume every 30 minutes by default; a client that is hidden and forgotten (see above) loses its history too
+6. System page:
   - daily, weekly and monthly graphs of CPU usage, memory usage and disk usage, with 5 min, 30 min and 2 h averages like RouterOS Graphing, plus max, average and current values for each graph
   - the data is sampled by the app from /system/resource on every poll, because RouterOS does not expose its graph history through the API
   - history is kept for max 30 days and saved to the data volume every 30 minutes by default
-6. Settings page:
+7. Settings page:
   - field with possibility to set WAN Interfaces List: comma separated list of interface names defined on mikrotik
   - field with possibility to set Wireless Access Point Interfaces List: comma separated list of interface names where wireless clients are connected (e.g. port of a standalone access point)
   - save button for each field: saves current settings
-7. Left sided menu for navigating between pages: Dashboard, Network, Clients, System, Settings.
+8. Left sided menu for navigating between pages: Dashboard, Network, Clients, System, Settings.
   - live data on all pages refreshes at the same interval as the router is polled (env variable POLL_INTERVAL, default 5s), timed to land just after each poll; the home traffic chart always shows the last 2 minutes
-8. Secured connection (optional):
+9. Secured connection (optional):
   - env variable DASHBOARD_HTTPS (true/false, default false) switches the dashboards from http to https on the same port
   - with https on, a self-signed certificate is generated in memory on every start (nothing written to flash), unless the user provides own `cert.pem` and `key.pem` in the `tls` folder of the data volume, which are then used and never modified (expired or incomplete ones are ignored with a warning)
-9. Data retention:
-  - data older than 30 days is deleted; at start and then once a day (env variable RETENTION_CHECK_INTERVAL, default 24h) the app deletes older traffic, client, System and Network history and WAN outage history, saves the data volume right away when something was removed, and deletes leftover broken or temporary state files older than 30 days
+10. Data retention:
+  - data older than 30 days is deleted; at start and then once a day (env variable RETENTION_CHECK_INTERVAL, default 24h) the app deletes older traffic, client (30-day totals and client stats history), System and Network history and WAN outage history, saves the data volume right away when something was removed, and deletes leftover broken or temporary state files older than 30 days
   - while the router clock is not set yet after a boot (before 2026) the check is skipped and nothing is recorded at the wrong date: stored history and totals are kept, live values are still shown, but traffic and samples from those polls are not added to the history or 30-day totals
-  - memory stays bounded too: 30-day client totals are kept for at most 2048 devices (least recently seen dropped first, currently connected ones never), and 30-day interface totals for at most 256 interfaces
+  - memory stays bounded too: 30-day client totals are kept for at most 2048 devices (least recently seen dropped first, currently connected ones never), the client stats history for at most 256 devices (least recently active dropped first, currently connected ones never), and 30-day interface totals for at most 256 interfaces
 
 # Supported architectures / devices
 
