@@ -18,6 +18,7 @@ exec > >(tee -a "$PROOF/smoke.log") 2>&1
 cleanup() {
   docker rm -f "$APP" "$FAKE" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
+  rm -f "$TMP.cookies"
   rm -rf "$TMP" 2>/dev/null || docker run --rm -v "$TMP:/d" busybox rm -rf /d/state.json 2>/dev/null || true
 }
 trap cleanup EXIT
