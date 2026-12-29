@@ -27,6 +27,18 @@ type stubClient struct {
 	cerr  error                // returned by Clients when set
 }
 
+// stubLogs is the router log reader given to the handler.
+type stubLogs struct {
+	entries []routeros.LogEntry
+	err     error
+	calls   int
+}
+
+func (s *stubLogs) Logs(context.Context) ([]routeros.LogEntry, error) {
+	s.calls++
+	return s.entries, s.err
+}
+
 func (s *stubClient) Resource(context.Context) (routeros.Resource, error) {
 	return routeros.Resource{CPULoad: 13, CPUCount: 2, FreeMem: 50, TotalMem: 100, FreeHDD: 0, TotalHDD: 0,
 		Uptime: 6418 * time.Second, Version: "7.25.3", Board: "hEX S"}, nil
@@ -90,6 +102,7 @@ type env struct {
 	persist int
 	perr    error
 	poll    time.Duration // POLL_INTERVAL given to the handler
+	logs    *stubLogs
 }
 
 func newEnv(t *testing.T) *env {
@@ -99,7 +112,7 @@ func newEnv(t *testing.T) *env {
 
 func newEnvPoll(t *testing.T, poll time.Duration) *env {
 	t.Helper()
-	e := &env{st: stats.NewState(), stub: &stubClient{}, poll: poll}
+	e := &env{st: stats.NewState(), stub: &stubClient{}, poll: poll, logs: &stubLogs{}}
 	e.clk = time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
 	now := func() time.Time { return e.clk }
 	e.col = stats.NewCollector(e.stub, e.st, func(stats.Persisted) error { return nil }, time.Second, time.Hour, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -108,7 +121,7 @@ func newEnvPoll(t *testing.T, poll time.Duration) *env {
 	m := auth.New("admin", "pw", 24*time.Hour, nil)
 	e.now = e.clk
 	lim := newLimiter(func() time.Time { return e.now }, 0)
-	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now, poll)
+	e.h = newHandler(e.st, m, func() error { e.persist++; return e.perr }, slog.New(slog.NewTextHandler(io.Discard, nil)), lim, now, poll, e.logs)
 	return e
 }
 
@@ -177,7 +190,7 @@ func TestHealthzNoAuth(t *testing.T) {
 func TestAPIUnauthorized(t *testing.T) {
 	e := newEnv(t)
 	for _, p := range []string{"/api/dashboard", "/api/interfaces", "/api/settings", "/api/clients", "/api/system/history", "/api/network/history",
-		"/api/clients/aabbcc000001", "/api/clients/aabbcc000001/history"} {
+		"/api/clients/aabbcc000001", "/api/clients/aabbcc000001/history", "/api/logs"} {
 		if w := e.do(httptest.NewRequest("GET", p, nil), nil); w.Code != 401 {
 			t.Errorf("%s: %d", p, w.Code)
 		}
@@ -685,7 +698,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestPagesRedirectWhenUnauthenticated(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings"} {
+	for _, p := range []string{"/", "/network", "/clients", "/system", "/settings", "/logs"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 303 || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
@@ -725,6 +738,7 @@ func TestPagesAuthedActiveNav(t *testing.T) {
 		{"/clients", `href="/clients"`, `id="wired-clients"`},
 		{"/system", `href="/system"`, `id="hist-cpu-daily"`},
 		{"/settings", `href="/settings"`, `id="wan-input"`},
+		{"/logs", `href="/logs"`, `id="logs-table"`},
 	}
 	for _, tc := range cases {
 		w := e.do(httptest.NewRequest("GET", tc.path, nil), c)
@@ -905,7 +919,7 @@ func TestLogout(t *testing.T) {
 
 func TestStatic(t *testing.T) {
 	e := newEnv(t)
-	for p, ct := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript"} {
+	for p, ct := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript", "/static/logs.js": "javascript", "/static/logs.css": "text/css"} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), ct) {
 			t.Errorf("%s: %d %s", p, w.Code, w.Header().Get("Content-Type"))
@@ -984,7 +998,7 @@ func ptr(s string) *string { return &s }
 // TestStaticAssetBudget guards the embedded asset sizes (hEX S has little RAM/flash).
 func TestStaticAssetBudget(t *testing.T) {
 	e := newEnv(t)
-	for p, max := range map[string]int{"/static/app.js": 30720, "/static/app.css": 17408} {
+	for p, max := range map[string]int{"/static/app.js": 30720, "/static/app.css": 17408, "/static/logs.js": 4096, "/static/logs.css": 2048} {
 		w := e.do(httptest.NewRequest("GET", p, nil), nil)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", p, w.Code)
@@ -1063,7 +1077,7 @@ func TestNetworkPageHasTrafficGraphs(t *testing.T) {
 func TestNetworkHistoryEmptySeriesNotNull(t *testing.T) {
 	e := newEnv(t)
 	e.st = stats.NewState() // no ticks, no graphed interfaces
-	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll)
+	e.h = newHandler(e.st, auth.New("admin", "pw", 24*time.Hour, nil), func() error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(func() time.Time { return e.now }, 0), func() time.Time { return e.clk }, e.poll, e.logs)
 	c := e.login(t)
 	body := e.do(httptest.NewRequest("GET", "/api/network/history", nil), c).Body.String()
 	if n := strings.Count(body, `"series":[]`); n != 4 {

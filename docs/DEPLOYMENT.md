@@ -69,6 +69,8 @@ The home WAN status tile needs nothing extra either: with a WAN list set, the ap
 
 The `read` policy is also enough for the Clients page: it covers every table the app reads (`/ip/dhcp-server/lease`, `/ip/arp`, `/interface/bridge/host`, `/interface/vlan`, `/interface/wifi/registration-table` and `/ip/firewall/connection`). No router configuration change is needed for per-client traffic; FastTracked bytes are already included in the connection counters.
 
+The Logs page needs nothing extra either: it reads the memory log (`/log`), which only needs `read` (verified on a hEX S with RouterOS 7.25.3 using the built-in `read` group). The router is asked only while the page is open, once per `POLL_INTERVAL` (about 130 KB for the default 1000 lines), and the log is never stored by the app. The app's own REST sessions show up in that log as `system, info, account` lines (`user mikroarm5 logged in from 172.17.0.2 via rest-api`), as they already did before this page existed.
+
 The System page graphs need nothing extra either: the app samples `/system/resource` (already covered by `read`) on every poll and keeps its own history, because RouterOS does not expose Graphing data through the API. RouterOS Graphing (`/tool/graphing`) does not need to be enabled.
 
 The Network page graphs follow the Graphing rules of the router: the app reads `/tool/graphing/interface` (covered by `read`) and graphs the interfaces of the enabled rules. With no enabled rule, or an enabled rule for `all`, every interface except loopback is graphed (max 16). To limit the graphs, add rules for the interfaces you want, for example `/tool/graphing/interface/add interface=wan_eth1`. The rules are re-read about once a minute. Only the rules are read; Graphing itself does not need to run.

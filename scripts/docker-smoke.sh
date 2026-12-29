@@ -300,6 +300,65 @@ grep -q trafficHistory "$TMP/state.json" || fail "state.json has no trafficHisto
 pass "state.json contains trafficHistory"
 grep -q dailyPeak "$TMP/state.json" && grep -q peakOpen "$TMP/state.json" || fail "state.json has no peak traffic"
 pass "state.json contains dailyPeak and peakOpen"
+
+echo "== logs"
+page=$(curl -sf -b "$JAR" "$BASE/logs") || fail "/logs page"
+for m in 'id="logs-table"' 'id="logs-search"' '/static/logs.js' '/static/logs.css' '<th>Time</th><th>Topics</th><th>Message</th>'; do
+  grep -qF "$m" <<<"$page" || fail "/logs page lacks $m"
+done
+grep -qF '<a href="/logs" class="active" aria-current="page">' <<<"$page" || fail "/logs menu item not active"
+curl -sf -b "$JAR" "$BASE/" | grep -qF '<a href="/logs">' || fail "home page lacks the Logs menu item"
+for f in logs.js logs.css; do curl -sf -o /dev/null "$BASE/static/$f" || fail "/static/$f"; done
+pass "/logs page, menu item and assets"
+curl -sf -b "$JAR" "$BASE/api/logs" > "$TMP/logs1.json" || fail "/api/logs"
+python3 -m json.tool < "$TMP/logs1.json" > "$PROOF/logs.json"
+python3 - "$TMP/logs1.json" <<'PYL' || fail "/api/logs content"
+import json,sys
+d=json.load(open(sys.argv[1])); l=d["logs"]
+print("logs:",len(l),"total:",d["total"],"first:",l[0],"last:",l[-1])
+assert len(l)>=20 and d["total"]==len(l) and not d["truncated"], "count"
+assert all(l[i]["time"]>=l[i-1]["time"] for i in range(1,len(l))), "not oldest first"
+assert all(set(x)=={"id","time","topics","message","level"} for x in l), "fields"
+assert any(x["level"]=="error" for x in l) and any(x["level"]=="warning" for x in l), "levels"
+assert all(", " in x["topics"] or "," not in x["topics"] for x in l), "topics format"
+PYL
+pass "/api/logs oldest first, WinBox fields"
+sleep 3
+curl -sf -b "$JAR" "$BASE/api/logs" > "$TMP/logs2.json" || fail "/api/logs (2)"
+python3 - "$TMP/logs1.json" "$TMP/logs2.json" <<'PYL' || fail "/api/logs not live"
+import json,sys
+a,b=(json.load(open(f))["logs"] for f in sys.argv[1:3])
+print("newest before:",a[-1]["id"],"after:",b[-1]["id"],"new lines:",len(b)-len(a))
+assert b[-1]["id"]!=a[-1]["id"] and len(b)>len(a)
+PYL
+pass "/api/logs fresh on every request"
+curl -sf -b "$JAR" "$BASE/api/logs?q=12.0.0.1" > "$TMP/logsq.json" || fail "/api/logs?q="
+python3 -m json.tool < "$TMP/logsq.json" > "$PROOF/logs-filtered.json"
+python3 - "$TMP/logsq.json" "$TMP/logs2.json" <<'PYL' || fail "/api/logs filter"
+import json,sys
+q,a=(json.load(open(f)) for f in sys.argv[1:3])
+print("q=12.0.0.1:",len(q["logs"]),"of",q["total"])
+assert q["logs"] and len(q["logs"])<len(a["logs"]) and all("12.0.0.1" in x["message"] for x in q["logs"])
+PYL
+n=$(curl -sf -b "$JAR" "$BASE/api/logs?q=LOGIN%20FAILURE" | python3 -c 'import json,sys; l=json.load(sys.stdin)["logs"]; print(len(l) if l and all("login failure" in x["message"] for x in l) else 0)')
+[ "$n" -gt 0 ] || fail "search is not case-insensitive"
+n=$(curl -sf -b "$JAR" "$BASE/api/logs?q=account" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["logs"]))')
+[ "$n" = 0 ] || fail "search matched topics ($n)"
+pass "/api/logs search: message contains, case-insensitive, topics ignored"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/api/logs?q=$(printf 'x%.0s' $(seq 201))")
+[ "$code" = 400 ] || fail "long search $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/logs")
+[ "$code" = 401 ] || fail "unauthenticated /api/logs $code"
+pass "/api/logs 400 on long search, 401 without session"
+docker network disconnect "$NET" "$FAKE"
+code=$(curl -s -o "$TMP/logsdown.json" -w '%{http_code}' -b "$JAR" "$BASE/api/logs")
+docker network connect "$NET" "$FAKE"
+python3 -m json.tool < "$TMP/logsdown.json" > "$PROOF/logs-router-down.json" || true
+cat "$PROOF/logs-router-down.json"
+[ "$code" = 502 ] && grep -q '"error"' "$PROOF/logs-router-down.json" || fail "router down: $code"
+for i in $(seq 1 20); do curl -sf -o /dev/null -b "$JAR" "$BASE/api/logs" && break; sleep 1; done
+curl -sf -o /dev/null -b "$JAR" "$BASE/api/logs" || fail "/api/logs did not recover"
+pass "/api/logs 502 while the router is unreachable, recovers after"
 wan_t() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(*[[s for s in d[g]["series"] if s["name"]=="wan_eth1"][0]["points"][0]["t"] for g in ("daily","dailyPeak","monthlyPeak")])'; }
 net_t0=$(curl -sf -b "$JAR" "$BASE/api/network/history" | wan_t) || fail "network history before restart"
 first_t() { python3 -c 'import json,sys; print(json.load(sys.stdin)["daily"]["points"][0]["t"])'; }

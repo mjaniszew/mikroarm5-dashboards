@@ -44,16 +44,23 @@ Mikroarm5-dashboards is tiny web application written in Go, and encapsulated in 
   - daily, weekly and monthly graphs of CPU usage, memory usage and disk usage, with 5 min, 30 min and 2 h averages like RouterOS Graphing, plus max, average and current values for each graph
   - the data is sampled by the app from /system/resource on every poll, because RouterOS does not expose its graph history through the API
   - history is kept for max 30 days and saved to the data volume every 30 minutes by default
-7. Settings page:
+7. Logs page (`/logs`, menu item with a "log" documents icon):
+  - live system log of the router (its memory log buffer, by default the last 1000 lines) in a table with the WinBox columns Time, Topics and Message, oldest at the top and newest at the bottom; time is shown as the router reports it, topics like WinBox (`system, info, account`), error and critical lines in red, warning lines in amber
+  - refreshed at the same interval as the router is polled (POLL_INTERVAL), timed like the other pages; the log is read from the router only while the page is open and is never stored: every refresh replaces the table
+  - the table fills the space left by the menu and the header, only the table scrolls, and its header with the search field stays visible
+  - the table follows the newest line on every refresh; after the user scrolls up to read older lines it stays at the same place on refresh (also when old lines drop off the top of the router's buffer) until the user scrolls back to the bottom
+  - search field: shows only lines whose message contains the typed text, ignoring upper/lower case (time and topics are not searched; e.g. `12.0.0.1`); the count shows matching / all lines, an empty result shows "No matching logs"; at most the newest 5000 matching lines are shown
+  - if the router cannot be read, the last lines stay and a "Logs unavailable" banner is shown until the next successful refresh
+8. Settings page:
   - field with possibility to set WAN Interfaces List: comma separated list of interface names defined on mikrotik
   - field with possibility to set Wireless Access Point Interfaces List: comma separated list of interface names where wireless clients are connected (e.g. port of a standalone access point)
   - save button for each field: saves current settings
-8. Left sided menu for navigating between pages: Dashboard, Network, Clients, System, Settings.
+9. Left sided menu for navigating between pages: Dashboard, Network, Clients, System, Logs, Settings.
   - live data on all pages refreshes at the same interval as the router is polled (env variable POLL_INTERVAL, default 5s), timed to land just after each poll; the home traffic chart always shows the last 2 minutes
-9. Secured connection (optional):
+10. Secured connection (optional):
   - env variable DASHBOARD_HTTPS (true/false, default false) switches the dashboards from http to https on the same port
   - with https on, a self-signed certificate is generated in memory on every start (nothing written to flash), unless the user provides own `cert.pem` and `key.pem` in the `tls` folder of the data volume, which are then used and never modified (expired or incomplete ones are ignored with a warning)
-10. Data retention:
+11. Data retention:
   - data older than 30 days is deleted; at start and then once a day (env variable RETENTION_CHECK_INTERVAL, default 24h) the app deletes older traffic, client (30-day totals and client stats history), System and Network history and WAN outage history, saves the data volume right away when something was removed, and deletes leftover broken or temporary state files older than 30 days
   - while the router clock is not set yet after a boot (before 2026) the check is skipped and nothing is recorded at the wrong date: stored history and totals are kept, live values are still shown, but traffic and samples from those polls are not added to the history or 30-day totals
   - memory stays bounded too: 30-day client totals are kept for at most 2048 devices (least recently seen dropped first, currently connected ones never), the client stats history for at most 256 devices (least recently active dropped first, currently connected ones never), and 30-day interface totals for at most 256 interfaces

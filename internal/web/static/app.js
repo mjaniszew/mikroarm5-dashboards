@@ -62,7 +62,7 @@
     function cycle() {
       var next = POLL_MS;
       Promise.all(feeds.map(function (f, i) {
-        return getJSON(f[0], Math.max(10000, 2 * POLL_MS)).then(function (d) {
+        return getJSON(typeof f[0] === 'function' ? f[0]() : f[0], Math.max(10000, 2 * POLL_MS)).then(function (d) {
           if (!i && d.nextRefreshMs > 0) { next = Math.min(d.nextRefreshMs, 2 * POLL_MS); }
           f[1](d);
         }).catch(function (e) { if (f[2]) { f[2](e); } });
@@ -634,6 +634,7 @@
   initClock();
   var feeds = [['/api/dashboard', page === 'home' ? renderDashboard : renderPill]];
   if (page === 'network') { feeds.push(['/api/interfaces', renderInterfaces]); poll('/api/network/history', renderNetHistory, 60000); }
+  if (window.M5_FEEDS) { feeds = feeds.concat(window.M5_FEEDS); }
   if (page === 'clients') { feeds.push(['/api/clients', renderClients]); initClientRows('wired'); initClientRows('wireless'); }
   var cid = encodeURIComponent(document.body.getAttribute('data-client-id') || '');
   if (page === 'client_stats' && cid) {

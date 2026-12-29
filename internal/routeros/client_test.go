@@ -48,6 +48,7 @@ func fixtureServerRec(t *testing.T, overrides map[string]string, rec func(*http.
 		"/rest/ip/dhcp-client":                    "dhcp_client.json",
 		"/rest/system/clock":                      "clock.json",
 		"/rest/ipv6/neighbor":                     "ipv6_neighbor.json",
+		"/rest/log":                               "log.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, p, ok := r.BasicAuth()
@@ -502,5 +503,42 @@ func TestParseTime(t *testing.T) {
 		if got, ok := ParseTime(in, loc); ok {
 			t.Errorf("ParseTime(%q) = %v, want !ok", in, got)
 		}
+	}
+}
+
+func TestLogs(t *testing.T) {
+	var gotQuery string
+	srv := fixtureServerRec(t, nil, func(r *http.Request) {
+		if r.URL.Path == "/rest/log" {
+			gotQuery = r.URL.RawQuery
+		}
+	})
+	c := New(srv.URL+"/rest", tUser, tPass, false)
+	got, err := c.Logs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotQuery, ".proplist=.id,time,topics,message") {
+		t.Errorf("query %q: want proplist without extra-info", gotQuery)
+	}
+	if len(got) != 4 {
+		t.Fatalf("got %d entries", len(got))
+	}
+	// router order (oldest first) is kept; topics are split on commas
+	want := LogEntry{ID: "*26A9", Time: "2026-12-29 08:39:10", Message: "ether4 link up (speed 1G, full duplex)",
+		Topics: []string{"interface", "info"}}
+	if !reflect.DeepEqual(got[0], want) {
+		t.Errorf("first %+v, want %+v", got[0], want)
+	}
+	if got[3].ID != "*26CB" || !reflect.DeepEqual(got[2].Topics, []string{"system", "error", "critical"}) {
+		t.Errorf("order/topics wrong: %+v", got)
+	}
+}
+
+func TestLogsUnauthorized(t *testing.T) {
+	srv := fixtureServer(t, nil)
+	_, err := New(srv.URL+"/rest", "bad", "bad", false).Logs(context.Background())
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("err %v", err)
 	}
 }

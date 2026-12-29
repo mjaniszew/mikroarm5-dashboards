@@ -1,0 +1,6 @@
+[
+ {".id": "*26A9", "message": "ether4 link up (speed 1G, full duplex)", "time": "2026-12-29 08:39:10", "topics": "interface,info"},
+ {".id": "*26B3", "message": "default_lan_dhcp assigned 12.0.1.238 for 02:00:00:00:00:59 Watch", "time": "2026-12-29 17:44:26", "topics": "dhcp,info"},
+ {".id": "*26C9", "message": "login failure for user admin from 203.0.113.7 via ssh", "time": "2026-12-29 20:30:02", "topics": "system,error,critical"},
+ {".id": "*26CB", "message": "user apiuser logged in from 12.0.10.250 via winbox", "time": "2026-12-29 20:35:15", "topics": "system,info,account"}
+]

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -426,5 +427,78 @@ func TestFakeClockUsesNow(t *testing.T) {
 	}
 	if m["date"] != "2026-12-17" || m["time"] != "03:13:45" || m["gmt-offset"] != "+01:00" {
 		t.Errorf("clock = %v", m)
+	}
+}
+
+func TestFakeRouterLogs(t *testing.T) {
+	r := fake.New()
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	ctx := context.Background()
+	first, err := c.Logs(ctx)
+	if err != nil || len(first) < 20 {
+		t.Fatalf("seed: %d %v", len(first), err)
+	}
+	var sawErr, sawWarn, sawIP bool
+	for i, e := range first {
+		if e.ID == "" || e.Time == "" || e.Message == "" || len(e.Topics) == 0 {
+			t.Fatalf("incomplete entry %+v", e)
+		}
+		if i > 0 && e.Time < first[i-1].Time {
+			t.Fatalf("not oldest-first at %d: %s < %s", i, e.Time, first[i-1].Time)
+		}
+		for _, tp := range e.Topics {
+			sawErr = sawErr || tp == "error"
+			sawWarn = sawWarn || tp == "warning"
+		}
+		sawIP = sawIP || strings.Contains(e.Message, "12.0.0.1")
+	}
+	if !sawErr || !sawWarn || !sawIP {
+		t.Errorf("seed needs error and warning entries and a message containing 12.0.0.1 (%v %v %v)", sawErr, sawWarn, sawIP)
+	}
+	r.Advance()
+	next, _ := c.Logs(ctx)
+	if len(next) != len(first)+1 || next[len(next)-1].ID == first[len(first)-1].ID {
+		t.Fatalf("Advance should append one entry: %d -> %d", len(first), len(next))
+	}
+	for range 1100 {
+		r.Advance()
+	}
+	all, _ := c.Logs(ctx)
+	if len(all) != 1000 {
+		t.Fatalf("buffer cap: %d, want 1000", len(all))
+	}
+	ids := map[string]bool{}
+	for _, e := range all {
+		if ids[e.ID] {
+			t.Fatalf("duplicate id %s", e.ID)
+		}
+		ids[e.ID] = true
+	}
+}
+
+func TestFakeRouterFillLog(t *testing.T) {
+	r := fake.New()
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	c := routeros.New(srv.URL+"/rest", "admin", "admin", false)
+	r.FillLog(5000)
+	all, err := c.Logs(context.Background())
+	if err != nil || len(all) != 1000 {
+		t.Fatalf("FillLog: %d %v", len(all), err)
+	}
+	for i := 1; i < len(all); i++ {
+		if all[i].Time < all[i-1].Time {
+			t.Fatalf("not oldest-first at %d", i)
+		}
+	}
+	if last := all[len(all)-1].Time; last > time.Now().Format(time.DateTime) {
+		t.Fatalf("entry in the future: %s", last)
+	}
+	oldest := all[0].ID
+	r.Advance()
+	if next, _ := c.Logs(context.Background()); len(next) != 1000 || next[0].ID == oldest {
+		t.Fatal("a full buffer should drop the oldest line on Advance")
 	}
 }

@@ -87,7 +87,7 @@ func run() int {
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           web.New(st, am, col.PersistNow, logger, cfg.PollInterval),
+		Handler:           web.New(st, am, col.PersistNow, logger, cfg.PollInterval, client),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

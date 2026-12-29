@@ -320,3 +320,23 @@ func parseUptime(s string) (time.Duration, error) {
 	}
 	return total, nil
 }
+
+var _ LogReader = (*HTTPClient)(nil)
+
+// Logs implements LogReader. extra-info is not requested: it is not shown
+// and makes the response noticeably larger.
+func (c *HTTPClient) Logs(ctx context.Context) ([]LogEntry, error) {
+	var list []map[string]string
+	if err := c.get(ctx, "/log?.proplist=.id,time,topics,message", &list); err != nil {
+		return nil, err
+	}
+	out := make([]LogEntry, 0, len(list))
+	for _, m := range list {
+		e := LogEntry{ID: m[".id"], Time: m["time"], Message: m["message"]}
+		if m["topics"] != "" {
+			e.Topics = strings.Split(m["topics"], ",")
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
